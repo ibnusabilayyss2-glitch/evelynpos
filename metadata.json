@@ -1,0 +1,6 @@
+{
+  "name": "evelynPOS",
+  "description": "Aplikasi Point of Sale & Retail ERP kelas enterprise khusus toko baju dan butik fashion modern dengan multi-cabang, manajemen varian ukuran/warna, shift kasir, transfer stok, retur, dan analitik keuangan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
