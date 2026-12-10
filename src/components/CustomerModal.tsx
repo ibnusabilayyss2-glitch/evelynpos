@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Phone, Search, UserPlus, X } from 'lucide-react';
-import { requireSupabase } from '../lib/supabase';
+import { mutateWithSchemaFallback, requireSupabase } from '../lib/supabase';
 import { useToast } from '../contexts/ToastContext';
 import type { Customer } from '../types/pos';
 import { formatIDR } from '../utils/format';
@@ -43,15 +43,21 @@ export function CustomerModal({
     setCreating(true);
     try {
       const client = requireSupabase();
-      const { data, error } = await client
-        .from('customers')
-        .insert({
+      const { data, error } = await mutateWithSchemaFallback<Customer>(
+        {
           name: name.trim(),
           phone: phone.trim(),
           email: email.trim(),
-        })
-        .select('*')
-        .single();
+        },
+        async (cleanPayload) => {
+          const res = await client
+            .from('customers')
+            .insert(cleanPayload)
+            .select('*')
+            .single();
+          return { data: res.data as Customer | null, error: res.error };
+        }
+      );
 
       if (error) {
         showToast(`Gagal menambah pelanggan: ${error.message}`, 'error');

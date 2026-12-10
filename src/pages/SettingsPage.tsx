@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Building2, Plus, ShieldCheck, Users } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { requireSupabase } from '../lib/supabase';
+import { mutateWithSchemaFallback, requireSupabase } from '../lib/supabase';
 import type { Branch, UserProfile, UserRole } from '../types/pos';
 
 export function SettingsPage() {
@@ -28,12 +28,14 @@ export function SettingsPage() {
         client.from('branches').select('*').order('created_at', { ascending: true }),
         client.from('profiles').select('*').order('created_at', { ascending: true }),
       ]);
-      if (!brRes.error && brRes.data) setBranches(brRes.data as Branch[]);
-      if (!stRes.error && stRes.data) setStaff(stRes.data as UserProfile[]);
+      if (brRes.error) showToast(`Gagal memuat cabang: ${brRes.error.message}`, 'error');
+      else if (brRes.data) setBranches(brRes.data as Branch[]);
+      if (stRes.error) showToast(`Gagal memuat staf: ${stRes.error.message}`, 'error');
+      else if (stRes.data) setStaff(stRes.data as UserProfile[]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     loadSettings();
@@ -52,13 +54,19 @@ export function SettingsPage() {
     setCreatingBranch(true);
     try {
       const client = requireSupabase();
-      const { error } = await client.from('branches').insert({
-        code: code.trim().toUpperCase(),
-        name: name.trim(),
-        address: address.trim(),
-        phone: phone.trim(),
-        is_active: true,
-      });
+      const { error } = await mutateWithSchemaFallback(
+        {
+          code: code.trim().toUpperCase(),
+          name: name.trim(),
+          address: address.trim(),
+          phone: phone.trim(),
+          is_active: true,
+        },
+        async (cleanPayload) => {
+          const res = await client.from('branches').insert(cleanPayload);
+          return { data: res.data, error: res.error };
+        }
+      );
       if (error) throw new Error(error.message);
       showToast(`Cabang "${name.trim()}" berhasil ditambahkan.`, 'success');
       setCode('');

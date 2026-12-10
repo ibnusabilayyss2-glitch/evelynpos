@@ -62,6 +62,11 @@ export function ReturnsPage() {
         .limit(30),
     ]);
 
+    const err = txRes.error || varRes.error || retRes.error;
+    if (err) {
+      showToast(`Gagal memuat data retur: ${err.message}`, 'error');
+    }
+
     if (!txRes.error && txRes.data) setRecentTransactions(txRes.data as Transaction[]);
     if (!varRes.error && varRes.data) {
       setBranchVariants(
@@ -69,7 +74,7 @@ export function ReturnsPage() {
       );
     }
     if (!retRes.error && retRes.data) setReturnsHistory(retRes.data as ReturnRecord[]);
-  }, [activeBranchId]);
+  }, [activeBranchId, showToast]);
 
   useEffect(() => {
     loadBaseData();
@@ -247,10 +252,16 @@ export function ReturnsPage() {
         // Increment returned_qty on transaction_item
         const origItem = txItems.find((t) => t.id === ci.transaction_item_id);
         if (origItem) {
-          await client
-            .from('transaction_items')
-            .update({ returned_qty: origItem.returned_qty + ci.qty })
-            .eq('id', origItem.id);
+          await mutateWithSchemaFallback(
+            { returned_qty: origItem.returned_qty + ci.qty },
+            async (cleanPayload) => {
+              const res = await client
+                .from('transaction_items')
+                .update(cleanPayload)
+                .eq('id', origItem.id);
+              return { data: res.data, error: res.error };
+            }
+          );
         }
       }
 
@@ -282,10 +293,16 @@ export function ReturnsPage() {
         return it.returned_qty + added >= it.qty;
       });
 
-      await client
-        .from('transactions')
-        .update({ status: allReturned ? 'returned' : 'partial_return' })
-        .eq('id', selectedTx.id);
+      await mutateWithSchemaFallback(
+        { status: allReturned ? 'returned' : 'partial_return' },
+        async (cleanPayload) => {
+          const res = await client
+            .from('transactions')
+            .update(cleanPayload)
+            .eq('id', selectedTx.id);
+          return { data: res.data, error: res.error };
+        }
+      );
 
       showToast(`${returnType} ${returnNo} berhasil diproses dan stok diperbarui.`, 'success');
       setSelectedTx(null);

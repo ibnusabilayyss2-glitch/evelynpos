@@ -99,6 +99,11 @@ export function ReportsPage() {
 
       const [txRes, expRes, retRes, shiftRes] = await Promise.all([txQ, expQ, retQ, shiftQ]);
 
+      const queryErr = txRes.error || expRes.error || retRes.error || shiftRes.error;
+      if (queryErr) {
+        showToast(`Sebagian data laporan gagal dimuat: ${queryErr.message}`, 'error');
+      }
+
       const loadedTx = (txRes.data as Transaction[]) || [];
       setTransactions(loadedTx);
       setExpenses((expRes.data as Expense[]) || []);
@@ -210,9 +215,9 @@ export function ReportsPage() {
       if (paymentFilter !== 'Semua' && t.payment_method !== paymentFilter) return false;
       if (!q) return true;
       return (
-        t.invoice_no.toLowerCase().includes(q) ||
-        t.customer_name.toLowerCase().includes(q) ||
-        t.cashier_name.toLowerCase().includes(q)
+        (t.invoice_no || '').toLowerCase().includes(q) ||
+        (t.customer_name || '').toLowerCase().includes(q) ||
+        (t.cashier_name || '').toLowerCase().includes(q)
       );
     });
   }, [transactions, paymentFilter, searchTx]);

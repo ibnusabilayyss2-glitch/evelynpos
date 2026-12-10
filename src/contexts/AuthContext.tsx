@@ -1,6 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
-import { isSupabaseConfigured, requireSupabase, supabase, translateAuthError } from '../lib/supabase';
+import {
+  isSupabaseConfigured,
+  mutateWithSchemaFallback,
+  requireSupabase,
+  supabase,
+  translateAuthError,
+} from '../lib/supabase';
 import type { Branch, Shift, UserProfile, UserRole } from '../types/pos';
 
 interface SignUpPayload {
@@ -248,9 +254,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!profile || !activeBranchId) {
         return { error: 'Cabang atau profil kasir belum tersedia.' };
       }
-      const { data, error } = await client
-        .from('shifts')
-        .insert({
+      const { data, error } = await mutateWithSchemaFallback<Shift>(
+        {
           branch_id: activeBranchId,
           cashier_id: profile.id,
           cashier_name: profile.full_name,
@@ -259,11 +264,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           non_cash_sales_total: 0,
           status: 'open',
           notes,
-        })
-        .select('*')
-        .single();
+        },
+        async (cleanPayload) => {
+          const res = await client
+            .from('shifts')
+            .insert(cleanPayload)
+            .select('*')
+            .single();
+          return { data: res.data as Shift | null, error: res.error };
+        },
+        { uuidFallback: profile.id }
+      );
 
-      if (error) return { error: error.message };
+      if (error) {
+        if (error.message.includes("public.shifts")) {
+          return {
+            error:
+              "Tabel 'shifts' belum ada di Supabase Anda. Jalankan skrip SQL perbaikan tabel di Supabase SQL Editor.",
+          };
+        }
+        return { error: error.message };
+      }
       const created = data as Shift;
       setActiveShift(created);
       return { error: null, shift: created };
@@ -280,19 +301,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const expectedCash = Number(activeShift.opening_cash) + Number(activeShift.cash_sales_total);
       const variance = Number(closingCash) - expectedCash;
 
-      const { data, error } = await client
-        .from('shifts')
-        .update({
+      const { data, error } = await mutateWithSchemaFallback<Shift>(
+        {
           closing_cash: closingCash,
           expected_cash: expectedCash,
           variance,
           status: 'closed',
           notes: notes || activeShift.notes,
           closed_at: new Date().toISOString(),
-        })
-        .eq('id', activeShift.id)
-        .select('*')
-        .single();
+        },
+        async (cleanPayload) => {
+          const res = await client
+            .from('shifts')
+            .update(cleanPayload)
+            .eq('id', activeShift.id)
+            .select('*')
+            .single();
+          return { data: res.data as Shift | null, error: res.error };
+        },
+        { uuidFallback: profile?.id || null }
+      );
 
       if (error) return { error: error.message };
       const closed = data as Shift;

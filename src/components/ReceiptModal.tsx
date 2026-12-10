@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { MessageCircle, Printer, X } from 'lucide-react';
 import type { Branch, Transaction, TransactionItem } from '../types/pos';
 import { buildWhatsAppReceiptUrl, formatDateTime, formatIDR } from '../utils/format';
@@ -22,6 +22,12 @@ export function ReceiptModal({
 }: ReceiptModalProps) {
   const [paperWidth, setPaperWidth] = useState<'58mm' | '80mm'>('80mm');
   const [waPhoneInput, setWaPhoneInput] = useState(customerPhone || '');
+
+  useEffect(() => {
+    if (open) {
+      setWaPhoneInput(customerPhone || '');
+    }
+  }, [open, customerPhone]);
 
   if (!open || !transaction) return null;
 

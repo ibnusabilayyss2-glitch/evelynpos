@@ -110,14 +110,18 @@ export function PosPage() {
           .order('created_at', { ascending: false }),
       ]);
 
-      if (!prodRes.error && prodRes.data) {
+      if (prodRes.error) {
+        showToast(`Gagal memuat katalog produk: ${prodRes.error.message}`, 'error');
+      } else if (prodRes.data) {
         setProducts(
           (prodRes.data as Record<string, unknown>[])
             .map((r) => normalizeProductRow(r) as unknown as Product)
             .filter((p) => p.is_active !== false)
         );
       }
-      if (!varRes.error && varRes.data) {
+      if (varRes.error) {
+        showToast(`Gagal memuat varian stok: ${varRes.error.message}`, 'error');
+      } else if (varRes.data) {
         setVariants(
           (varRes.data as Record<string, unknown>[]).map((r) => normalizeVariantRow(r) as unknown as ProductVariant)
         );
@@ -293,9 +297,8 @@ export function PosPage() {
         ? `${selectedCustomer.name} (${cart.length} item)`
         : `Parkir #${heldCarts.length + 1} (${cart.length} item)`;
 
-      const { data, error } = await client
-        .from('held_carts')
-        .insert({
+      const { data, error } = await mutateWithSchemaFallback<HeldCart>(
+        {
           branch_id: activeBranchId,
           cashier_id: profile?.id || null,
           label,
@@ -304,9 +307,17 @@ export function PosPage() {
           discount_amount: manualTxDiscount,
           promo_code: appliedPromo,
           notes: '',
-        })
-        .select('*')
-        .single();
+        },
+        async (cleanPayload) => {
+          const res = await client
+            .from('held_carts')
+            .insert(cleanPayload)
+            .select('*')
+            .single();
+          return { data: res.data as HeldCart | null, error: res.error };
+        },
+        { uuidFallback: profile?.id || null }
+      );
 
       if (error) {
         showToast(`Gagal memarkir transaksi: ${error.message}`, 'error');
@@ -404,9 +415,8 @@ export function PosPage() {
     const totalCost = cart.reduce((sum, item) => sum + item.unit_cost * item.qty, 0);
     const pointsEarned = selectedCustomer ? Math.floor(grandTotal / 10000) : 0;
 
-    const { data: txData, error: txError } = await client
-      .from('transactions')
-      .insert({
+    const { data: txData, error: txError } = await mutateWithSchemaFallback<Transaction>(
+      {
         invoice_no: invoiceNo,
         branch_id: activeBranchId,
         shift_id: activeShift?.id || null,
@@ -427,9 +437,17 @@ export function PosPage() {
         points_earned: pointsEarned,
         status: 'completed',
         notes: paymentPayload.notes,
-      })
-      .select('*')
-      .single();
+      },
+      async (cleanPayload) => {
+        const res = await client
+          .from('transactions')
+          .insert(cleanPayload)
+          .select('*')
+          .single();
+        return { data: res.data as Transaction | null, error: res.error };
+      },
+      { uuidFallback: profile?.id || null }
+    );
 
     if (txError || !txData) {
       showToast(`Gagal menyimpan transaksi: ${txError?.message || 'Error'}`, 'error');
@@ -438,29 +456,39 @@ export function PosPage() {
 
     const tx = txData as Transaction;
 
-    const itemsPayload = cart.map((item) => ({
-      transaction_id: tx.id,
-      product_id: item.product_id,
-      variant_id: item.variant_id,
-      product_name: item.product_name,
-      sku_variant: item.sku_variant,
-      size: item.size,
-      color: item.color,
-      qty: item.qty,
-      unit_price: item.unit_price,
-      unit_cost: item.unit_cost,
-      discount_type: item.discount_type,
-      discount_value: item.discount_value,
-      discount_amount: calcCartItemDiscount(item),
-      subtotal: calcCartItemSubtotal(item),
-      notes: item.notes,
-      returned_qty: 0,
-    }));
-
-    const { data: insertedItems } = await client
-      .from('transaction_items')
-      .insert(itemsPayload)
-      .select('*');
+    const insertedItems: TransactionItem[] = [];
+    for (const item of cart) {
+      const { data: tiRow } = await mutateWithSchemaFallback<TransactionItem>(
+        {
+          transaction_id: tx.id,
+          product_id: item.product_id,
+          variant_id: item.variant_id,
+          product_name: item.product_name,
+          sku_variant: item.sku_variant,
+          size: item.size,
+          color: item.color,
+          qty: item.qty,
+          unit_price: item.unit_price,
+          unit_cost: item.unit_cost,
+          discount_type: item.discount_type,
+          discount_value: item.discount_value,
+          discount_amount: calcCartItemDiscount(item),
+          subtotal: calcCartItemSubtotal(item),
+          notes: item.notes,
+          returned_qty: 0,
+        },
+        async (cleanPayload) => {
+          const res = await client
+            .from('transaction_items')
+            .insert(cleanPayload)
+            .select('*')
+            .single();
+          return { data: res.data as TransactionItem | null, error: res.error };
+        },
+        { uuidFallback: profile?.id || null }
+      );
+      if (tiRow) insertedItems.push(tiRow);
+    }
 
     // Deduct stock & write stock_movements
     for (const item of cart) {
@@ -497,7 +525,8 @@ export function PosPage() {
         async (cleanPayload) => {
           const res = await client.from('stock_movements').insert(cleanPayload);
           return { data: res.data, error: res.error };
-        }
+        },
+        { uuidFallback: profile?.id || null }
       );
     }
 
@@ -508,27 +537,39 @@ export function PosPage() {
         .reduce((s, d) => s + d.amount, 0);
       const nonCashPortion = grandTotal - cashPortion;
 
-      await client
-        .from('shifts')
-        .update({
+      await mutateWithSchemaFallback(
+        {
           cash_sales_total: Number(activeShift.cash_sales_total) + cashPortion,
           non_cash_sales_total: Number(activeShift.non_cash_sales_total) + nonCashPortion,
-        })
-        .eq('id', activeShift.id);
+        },
+        async (cleanPayload) => {
+          const res = await client
+            .from('shifts')
+            .update(cleanPayload)
+            .eq('id', activeShift.id);
+          return { data: res.data, error: res.error };
+        }
+      );
 
       await refreshShift();
     }
 
     // Update customer loyalty points
     if (selectedCustomer) {
-      await client
-        .from('customers')
-        .update({
+      await mutateWithSchemaFallback(
+        {
           points: selectedCustomer.points + pointsEarned,
           total_spent: Number(selectedCustomer.total_spent) + grandTotal,
           visits_count: selectedCustomer.visits_count + 1,
-        })
-        .eq('id', selectedCustomer.id);
+        },
+        async (cleanPayload) => {
+          const res = await client
+            .from('customers')
+            .update(cleanPayload)
+            .eq('id', selectedCustomer.id);
+          return { data: res.data, error: res.error };
+        }
+      );
     }
 
     const customerPhone = selectedCustomer?.phone;
