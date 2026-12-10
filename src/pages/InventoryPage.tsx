@@ -15,6 +15,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import {
+  buildStockFields,
   mutateWithSchemaFallback,
   normalizeProductRow,
   normalizeVariantRow,
@@ -111,12 +112,16 @@ export function InventoryPage() {
           .limit(100),
       ]);
 
-      if (!prodRes.error && prodRes.data) {
+      if (prodRes.error) {
+        showToast(`Gagal memuat produk: ${prodRes.error.message}`, 'error');
+      } else if (prodRes.data) {
         setProducts(
           (prodRes.data as Record<string, unknown>[]).map((r) => normalizeProductRow(r) as unknown as Product)
         );
       }
-      if (!varRes.error && varRes.data) {
+      if (varRes.error) {
+        showToast(`Gagal memuat varian stok: ${varRes.error.message}`, 'error');
+      } else if (varRes.data) {
         setVariants(
           (varRes.data as Record<string, unknown>[]).map((r) => normalizeVariantRow(r) as unknown as ProductVariant)
         );
@@ -264,13 +269,16 @@ export function InventoryPage() {
         const colorCode = vd.color.replace(/\s+/g, '').slice(0, 3).toUpperCase() || 'CLR';
         const skuVar = `${payload.sku}-${vd.size.replace(/\s+/g, '')}-${colorCode}`;
         if (vd.id) {
-          const { error: varErr } = await mutateWithSchemaFallback(
+          const safeStock = Math.max(0, Number(vd.stock));
+          const safeMin = Math.max(0, Number(vd.min_stock));
+          const { data: updatedRows, error: varErr } = await mutateWithSchemaFallback<Record<string, unknown>[]>(
             {
               size: vd.size,
               color: vd.color.trim() || 'Signature',
               color_hex: vd.color_hex,
-              stock: Math.max(0, Number(vd.stock)),
-              min_stock: Math.max(0, Number(vd.min_stock)),
+              ...buildStockFields(safeStock),
+              min_stock: safeMin,
+              low_stock_threshold: safeMin,
               sku_variant: skuVar,
               sku: skuVar,
               updated_at: new Date().toISOString(),
@@ -279,13 +287,27 @@ export function InventoryPage() {
               const res = await client
                 .from('product_variants')
                 .update(cleanPayload)
-                .eq('id', vd.id!);
-              return { data: res.data, error: res.error };
+                .eq('id', vd.id!)
+                .select('*');
+              return { data: res.data as Record<string, unknown>[] | null, error: res.error };
             }
           );
           if (varErr) throw new Error(varErr.message);
+          if (!updatedRows || updatedRows.length === 0) {
+            throw new Error(
+              `Gagal mengubah stok varian ${vd.size}/${vd.color} (izin UPDATE di tabel product_variants ditolak atau baris tidak ditemukan).`
+            );
+          }
+          const savedStock = normalizeVariantRow(updatedRows[0]).stock;
+          if (safeStock > 0 && savedStock === 0) {
+            throw new Error(
+              `Kolom stok di tabel product_variants tidak ditemukan atau tidak tersimpan (masih 0). Jalankan SQL sinkronisasi skema di Supabase.`
+            );
+          }
         } else {
-          const { error: varErr } = await mutateWithSchemaFallback(
+          const safeStock = Math.max(0, Number(vd.stock));
+          const safeMin = Math.max(0, Number(vd.min_stock));
+          const { data: createdRows, error: varErr } = await mutateWithSchemaFallback<Record<string, unknown>[]>(
             {
               product_id: productId,
               branch_id: activeBranchId,
@@ -295,21 +317,31 @@ export function InventoryPage() {
               size: vd.size,
               color: vd.color.trim() || 'Signature',
               color_hex: vd.color_hex,
-              stock: Math.max(0, Number(vd.stock)),
-              min_stock: Math.max(0, Number(vd.min_stock)),
+              ...buildStockFields(safeStock),
+              min_stock: safeMin,
+              low_stock_threshold: safeMin,
             },
             async (cleanPayload) => {
               const res = await client
                 .from('product_variants')
-                .upsert(cleanPayload, { onConflict: 'product_id,branch_id,size,color' });
+                .upsert(cleanPayload, { onConflict: 'product_id,branch_id,size,color' })
+                .select('*');
               if (res.error?.message?.toLowerCase().includes('no unique or exclusion constraint')) {
-                const ins = await client.from('product_variants').insert(cleanPayload);
-                return { data: ins.data, error: ins.error };
+                const ins = await client.from('product_variants').insert(cleanPayload).select('*');
+                return { data: ins.data as Record<string, unknown>[] | null, error: ins.error };
               }
-              return { data: res.data, error: res.error };
+              return { data: res.data as Record<string, unknown>[] | null, error: res.error };
             }
           );
           if (varErr) throw new Error(varErr.message);
+          if (createdRows && createdRows.length > 0) {
+            const savedStock = normalizeVariantRow(createdRows[0]).stock;
+            if (safeStock > 0 && savedStock === 0) {
+              throw new Error(
+                `Varian dibuat namun kolom stok di product_variants tidak terisi (masih 0). Jalankan SQL sinkronisasi skema di Supabase.`
+              );
+            }
+          }
         }
       }
 
@@ -367,27 +399,43 @@ export function InventoryPage() {
     setSavingAdjust(true);
     try {
       const client = requireSupabase();
-      const { error } = await client
-        .from('product_variants')
-        .update({ stock: newStock, updated_at: new Date().toISOString() })
-        .eq('id', adjustModalVariant.variant.id);
+      const { data: updatedRows, error } = await mutateWithSchemaFallback<Record<string, unknown>[]>(
+        { ...buildStockFields(newStock), updated_at: new Date().toISOString() },
+        async (cleanPayload) => {
+          const res = await client
+            .from('product_variants')
+            .update(cleanPayload)
+            .eq('id', adjustModalVariant.variant.id)
+            .select('*');
+          return { data: res.data as Record<string, unknown>[] | null, error: res.error };
+        }
+      );
 
       if (error) throw new Error(error.message);
+      if (!updatedRows || updatedRows.length === 0) {
+        throw new Error('Gagal memperbarui stok di database (cek policy RLS UPDATE pada tabel product_variants).');
+      }
 
-      await client.from('stock_movements').insert({
-        branch_id: activeBranchId,
-        variant_id: adjustModalVariant.variant.id,
-        product_name: adjustModalVariant.productName,
-        variant_label: `${adjustModalVariant.variant.size} / ${adjustModalVariant.variant.color}`,
-        type: adjustMode,
-        qty_change: qtyChange,
-        previous_stock: prevStock,
-        new_stock: newStock,
-        reason: adjustReason.trim() || (adjustMode === 'restock' ? 'Restock' : 'Stock Opname'),
-        reference_id: generateCode(adjustMode === 'restock' ? 'RST' : 'OPN'),
-        user_id: profile?.id || null,
-        user_name: profile?.full_name || 'Staf',
-      });
+      await mutateWithSchemaFallback(
+        {
+          branch_id: activeBranchId,
+          variant_id: adjustModalVariant.variant.id,
+          product_name: adjustModalVariant.productName,
+          variant_label: `${adjustModalVariant.variant.size} / ${adjustModalVariant.variant.color}`,
+          type: adjustMode,
+          qty_change: qtyChange,
+          previous_stock: prevStock,
+          new_stock: newStock,
+          reason: adjustReason.trim() || (adjustMode === 'restock' ? 'Restock' : 'Stock Opname'),
+          reference_id: generateCode(adjustMode === 'restock' ? 'RST' : 'OPN'),
+          user_id: profile?.id || null,
+          user_name: profile?.full_name || 'Staf',
+        },
+        async (cleanPayload) => {
+          const res = await client.from('stock_movements').insert(cleanPayload);
+          return { data: res.data, error: res.error };
+        }
+      );
 
       showToast(
         `Stok ${adjustModalVariant.productName} (${adjustModalVariant.variant.size}) diperbarui menjadi ${newStock} pcs.`,

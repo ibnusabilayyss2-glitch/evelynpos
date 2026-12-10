@@ -86,6 +86,20 @@ export function normalizeProductRow<T extends Record<string, unknown>>(raw: T): 
   };
 }
 
+export function buildStockFields(value: number): Record<string, number> {
+  const safe = Math.max(0, Number(value || 0));
+  return {
+    stock: safe,
+    qty: safe,
+    quantity: safe,
+    stock_qty: safe,
+    stock_quantity: safe,
+    current_stock: safe,
+    available_stock: safe,
+    stok: safe,
+  };
+}
+
 export function normalizeVariantRow<T extends Record<string, unknown>>(raw: T): T & {
   sku_variant: string;
   barcode: string;
@@ -98,8 +112,18 @@ export function normalizeVariantRow<T extends Record<string, unknown>>(raw: T): 
     sku_variant: String(raw.sku_variant ?? raw.sku ?? ''),
     barcode: String(raw.barcode ?? ''),
     color_hex: String(raw.color_hex ?? '#18181B'),
-    stock: Number(raw.stock ?? raw.qty ?? 0),
-    min_stock: Number(raw.min_stock ?? raw.low_stock_threshold ?? 5),
+    stock: Number(
+      raw.stock ??
+        raw.qty ??
+        raw.quantity ??
+        raw.stock_qty ??
+        raw.stock_quantity ??
+        raw.current_stock ??
+        raw.available_stock ??
+        raw.stok ??
+        0
+    ),
+    min_stock: Number(raw.min_stock ?? raw.low_stock_threshold ?? raw.min_qty ?? 5),
   };
 }
 

@@ -2,7 +2,12 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, RotateCcw, Search } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { requireSupabase } from '../lib/supabase';
+import {
+  buildStockFields,
+  mutateWithSchemaFallback,
+  normalizeVariantRow,
+  requireSupabase,
+} from '../lib/supabase';
 import type {
   ProductVariant,
   ReturnItemPayload,
@@ -57,7 +62,11 @@ export function ReturnsPage() {
     ]);
 
     if (!txRes.error && txRes.data) setRecentTransactions(txRes.data as Transaction[]);
-    if (!varRes.error && varRes.data) setBranchVariants(varRes.data as ProductVariant[]);
+    if (!varRes.error && varRes.data) {
+      setBranchVariants(
+        (varRes.data as Record<string, unknown>[]).map((r) => normalizeVariantRow(r) as unknown as ProductVariant)
+      );
+    }
     if (!retRes.error && retRes.data) setReturnsHistory(retRes.data as ReturnRecord[]);
   }, [activeBranchId]);
 
@@ -161,25 +170,37 @@ export function ReturnsPage() {
           const origVar = branchVariants.find((v) => v.id === ci.variant_id);
           if (origVar) {
             const nextStock = origVar.stock + ci.qty;
-            await client
-              .from('product_variants')
-              .update({ stock: nextStock, updated_at: new Date().toISOString() })
-              .eq('id', origVar.id);
+            await mutateWithSchemaFallback(
+              { ...buildStockFields(nextStock), updated_at: new Date().toISOString() },
+              async (cleanPayload) => {
+                const res = await client
+                  .from('product_variants')
+                  .update(cleanPayload)
+                  .eq('id', origVar.id);
+                return { data: res.data, error: res.error };
+              }
+            );
 
-            await client.from('stock_movements').insert({
-              branch_id: activeBranchId,
-              variant_id: origVar.id,
-              product_name: ci.product_name,
-              variant_label: `${ci.size} / ${ci.color}`,
-              type: 'return',
-              qty_change: ci.qty,
-              previous_stock: origVar.stock,
-              new_stock: nextStock,
-              reason: `${returnType} ${selectedTx.invoice_no} (${reason})`,
-              reference_id: returnNo,
-              user_id: profile?.id || null,
-              user_name: profile?.full_name || 'Staf',
-            });
+            await mutateWithSchemaFallback(
+              {
+                branch_id: activeBranchId,
+                variant_id: origVar.id,
+                product_name: ci.product_name,
+                variant_label: `${ci.size} / ${ci.color}`,
+                type: 'return',
+                qty_change: ci.qty,
+                previous_stock: origVar.stock,
+                new_stock: nextStock,
+                reason: `${returnType} ${selectedTx.invoice_no} (${reason})`,
+                reference_id: returnNo,
+                user_id: profile?.id || null,
+                user_name: profile?.full_name || 'Staf',
+              },
+              async (cleanPayload) => {
+                const res = await client.from('stock_movements').insert(cleanPayload);
+                return { data: res.data, error: res.error };
+              }
+            );
           }
         }
 
@@ -188,25 +209,37 @@ export function ReturnsPage() {
           const exVar = branchVariants.find((v) => v.id === ci.exchange_variant_id);
           if (exVar) {
             const nextExStock = Math.max(0, exVar.stock - ci.qty);
-            await client
-              .from('product_variants')
-              .update({ stock: nextExStock, updated_at: new Date().toISOString() })
-              .eq('id', exVar.id);
+            await mutateWithSchemaFallback(
+              { ...buildStockFields(nextExStock), updated_at: new Date().toISOString() },
+              async (cleanPayload) => {
+                const res = await client
+                  .from('product_variants')
+                  .update(cleanPayload)
+                  .eq('id', exVar.id);
+                return { data: res.data, error: res.error };
+              }
+            );
 
-            await client.from('stock_movements').insert({
-              branch_id: activeBranchId,
-              variant_id: exVar.id,
-              product_name: ci.product_name,
-              variant_label: `${exVar.size} / ${exVar.color}`,
-              type: 'sale',
-              qty_change: -ci.qty,
-              previous_stock: exVar.stock,
-              new_stock: nextExStock,
-              reason: `Tukar ukuran/warna dari ${selectedTx.invoice_no}`,
-              reference_id: returnNo,
-              user_id: profile?.id || null,
-              user_name: profile?.full_name || 'Staf',
-            });
+            await mutateWithSchemaFallback(
+              {
+                branch_id: activeBranchId,
+                variant_id: exVar.id,
+                product_name: ci.product_name,
+                variant_label: `${exVar.size} / ${exVar.color}`,
+                type: 'sale',
+                qty_change: -ci.qty,
+                previous_stock: exVar.stock,
+                new_stock: nextExStock,
+                reason: `Tukar ukuran/warna dari ${selectedTx.invoice_no}`,
+                reference_id: returnNo,
+                user_id: profile?.id || null,
+                user_name: profile?.full_name || 'Staf',
+              },
+              async (cleanPayload) => {
+                const res = await client.from('stock_movements').insert(cleanPayload);
+                return { data: res.data, error: res.error };
+              }
+            );
           }
         }
 

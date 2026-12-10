@@ -2,7 +2,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, CheckCircle2, Plus, Send, Truck, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { requireSupabase } from '../lib/supabase';
+import {
+  buildStockFields,
+  mutateWithSchemaFallback,
+  normalizeProductRow,
+  normalizeVariantRow,
+  requireSupabase,
+} from '../lib/supabase';
 import type { Product, ProductVariant, StockTransfer, TransferItemPayload } from '../types/pos';
 import { formatDateTime, generateCode } from '../utils/format';
 
@@ -28,10 +34,21 @@ export function TransfersPage() {
       const client = requireSupabase();
       const [trRes, prodRes] = await Promise.all([
         client.from('stock_transfers').select('*').order('created_at', { ascending: false }),
-        client.from('products').select('*').eq('is_active', true),
+        client.from('products').select('*'),
       ]);
-      if (!trRes.error && trRes.data) setTransfers(trRes.data as StockTransfer[]);
-      if (!prodRes.error && prodRes.data) setProducts(prodRes.data as Product[]);
+      if (trRes.error) {
+        showToast(`Gagal memuat riwayat transfer: ${trRes.error.message}`, 'error');
+      } else if (trRes.data) {
+        setTransfers(trRes.data as StockTransfer[]);
+      }
+      if (prodRes.error) {
+        showToast(`Gagal memuat produk: ${prodRes.error.message}`, 'error');
+      } else if (prodRes.data) {
+        const normalized = (prodRes.data as Record<string, unknown>[])
+          .map((r) => normalizeProductRow(r) as unknown as Product)
+          .filter((p) => p.is_active !== false);
+        setProducts(normalized);
+      }
     } catch (err) {
       showToast(`Gagal memuat transfer stok: ${(err as Error).message}`, 'error');
     } finally {
@@ -51,20 +68,30 @@ export function TransfersPage() {
     }
   }, [activeBranchId, branches, fromBranchId]);
 
+  const loadSourceVariants = useCallback(async (branchId: string) => {
+    if (!branchId) return;
+    const client = requireSupabase();
+    const { data, error } = await client
+      .from('product_variants')
+      .select('*')
+      .eq('branch_id', branchId);
+
+    if (error) {
+      showToast(`Gagal memuat varian cabang asal: ${error.message}`, 'error');
+      return;
+    }
+    if (data) {
+      const normalized = (data as Record<string, unknown>[])
+        .map((r) => normalizeVariantRow(r) as unknown as ProductVariant)
+        .filter((v) => v.stock > 0)
+        .sort((a, b) => (a.sku_variant || '').localeCompare(b.sku_variant || ''));
+      setSourceVariants(normalized);
+    }
+  }, [showToast]);
+
   useEffect(() => {
-    const loadSourceVars = async () => {
-      if (!fromBranchId) return;
-      const client = requireSupabase();
-      const { data } = await client
-        .from('product_variants')
-        .select('*')
-        .eq('branch_id', fromBranchId)
-        .gt('stock', 0)
-        .order('sku_variant');
-      if (data) setSourceVariants(data as ProductVariant[]);
-    };
-    loadSourceVars();
-  }, [fromBranchId]);
+    loadSourceVariants(fromBranchId);
+  }, [fromBranchId, createOpen, loadSourceVariants]);
 
   const branchName = (id: string) => branches.find((b) => b.id === id)?.name || 'Cabang';
 
@@ -72,15 +99,14 @@ export function TransfersPage() {
     const v = sourceVariants.find((sv) => sv.id === variantId);
     if (!v) return;
     const prod = products.find((p) => p.id === v.product_id);
-    if (!prod) return;
 
     setSelectedItems((prev) => {
       if (prev.some((i) => i.source_variant_id === v.id)) return prev;
       return [
         ...prev,
         {
-          product_id: prod.id,
-          product_name: prod.name,
+          product_id: prod?.id || v.product_id,
+          product_name: prod?.name || v.sku_variant || 'Produk',
           source_variant_id: v.id,
           sku_variant: v.sku_variant,
           size: v.size,
@@ -115,36 +141,55 @@ export function TransfersPage() {
           throw new Error(`Stok ${item.product_name} (${item.size}) tidak mencukupi.`);
         }
         const nextStock = srcVar.stock - item.qty;
-        await client
-          .from('product_variants')
-          .update({ stock: nextStock, updated_at: new Date().toISOString() })
-          .eq('id', srcVar.id);
+        const { error: decErr } = await mutateWithSchemaFallback(
+          { ...buildStockFields(nextStock), updated_at: new Date().toISOString() },
+          async (cleanPayload) => {
+            const res = await client
+              .from('product_variants')
+              .update(cleanPayload)
+              .eq('id', srcVar.id);
+            return { data: res.data, error: res.error };
+          }
+        );
+        if (decErr) throw new Error(decErr.message);
 
-        await client.from('stock_movements').insert({
-          branch_id: fromBranchId,
-          variant_id: srcVar.id,
-          product_name: item.product_name,
-          variant_label: `${item.size} / ${item.color}`,
-          type: 'transfer_out',
-          qty_change: -item.qty,
-          previous_stock: srcVar.stock,
-          new_stock: nextStock,
-          reason: `Kirim ke ${branchName(toBranchId)} (${transferNo})`,
-          reference_id: transferNo,
-          user_id: profile?.id || null,
-          user_name: profile?.full_name || 'Staf',
-        });
+        await mutateWithSchemaFallback(
+          {
+            branch_id: fromBranchId,
+            variant_id: srcVar.id,
+            product_name: item.product_name,
+            variant_label: `${item.size} / ${item.color}`,
+            type: 'transfer_out',
+            qty_change: -item.qty,
+            previous_stock: srcVar.stock,
+            new_stock: nextStock,
+            reason: `Kirim ke ${branchName(toBranchId)} (${transferNo})`,
+            reference_id: transferNo,
+            user_id: profile?.id || null,
+            user_name: profile?.full_name || 'Staf',
+          },
+          async (cleanPayload) => {
+            const res = await client.from('stock_movements').insert(cleanPayload);
+            return { data: res.data, error: res.error };
+          }
+        );
       }
 
-      const { error } = await client.from('stock_transfers').insert({
-        transfer_no: transferNo,
-        from_branch_id: fromBranchId,
-        to_branch_id: toBranchId,
-        status: 'Dikirim',
-        items: selectedItems,
-        notes: notes.trim(),
-        created_by: profile?.full_name || 'Staf',
-      });
+      const { error } = await mutateWithSchemaFallback(
+        {
+          transfer_no: transferNo,
+          from_branch_id: fromBranchId,
+          to_branch_id: toBranchId,
+          status: 'Dikirim',
+          items: selectedItems,
+          notes: notes.trim(),
+          created_by: profile?.full_name || 'Staf',
+        },
+        async (cleanPayload) => {
+          const res = await client.from('stock_transfers').insert(cleanPayload);
+          return { data: res.data, error: res.error };
+        }
+      );
 
       if (error) throw new Error(error.message);
 
@@ -152,7 +197,7 @@ export function TransfersPage() {
       setCreateOpen(false);
       setSelectedItems([]);
       setNotes('');
-      await fetchTransfers();
+      await Promise.all([fetchTransfers(), loadSourceVariants(fromBranchId)]);
     } catch (err) {
       showToast((err as Error).message, 'error');
     } finally {
@@ -176,69 +221,101 @@ export function TransfersPage() {
           .maybeSingle();
 
         if (existingVar) {
-          const v = existingVar as ProductVariant;
+          const v = normalizeVariantRow(existingVar as Record<string, unknown>) as unknown as ProductVariant;
           const nextStock = v.stock + item.qty;
-          await client
-            .from('product_variants')
-            .update({ stock: nextStock, updated_at: new Date().toISOString() })
-            .eq('id', v.id);
+          await mutateWithSchemaFallback(
+            { ...buildStockFields(nextStock), updated_at: new Date().toISOString() },
+            async (cleanPayload) => {
+              const res = await client
+                .from('product_variants')
+                .update(cleanPayload)
+                .eq('id', v.id);
+              return { data: res.data, error: res.error };
+            }
+          );
 
-          await client.from('stock_movements').insert({
-            branch_id: tr.to_branch_id,
-            variant_id: v.id,
-            product_name: item.product_name,
-            variant_label: `${item.size} / ${item.color}`,
-            type: 'transfer_in',
-            qty_change: item.qty,
-            previous_stock: v.stock,
-            new_stock: nextStock,
-            reason: `Terima dari ${branchName(tr.from_branch_id)} (${tr.transfer_no})`,
-            reference_id: tr.transfer_no,
-            user_id: profile?.id || null,
-            user_name: profile?.full_name || 'Staf',
-          });
+          await mutateWithSchemaFallback(
+            {
+              branch_id: tr.to_branch_id,
+              variant_id: v.id,
+              product_name: item.product_name,
+              variant_label: `${item.size} / ${item.color}`,
+              type: 'transfer_in',
+              qty_change: item.qty,
+              previous_stock: v.stock,
+              new_stock: nextStock,
+              reason: `Terima dari ${branchName(tr.from_branch_id)} (${tr.transfer_no})`,
+              reference_id: tr.transfer_no,
+              user_id: profile?.id || null,
+              user_name: profile?.full_name || 'Staf',
+            },
+            async (cleanPayload) => {
+              const res = await client.from('stock_movements').insert(cleanPayload);
+              return { data: res.data, error: res.error };
+            }
+          );
         } else {
-          const { data: createdVar } = await client
-            .from('product_variants')
-            .insert({
+          const { data: createdVar } = await mutateWithSchemaFallback<ProductVariant>(
+            {
               product_id: item.product_id,
               branch_id: tr.to_branch_id,
               sku_variant: item.sku_variant,
+              sku: item.sku_variant,
               barcode: item.sku_variant,
               size: item.size,
               color: item.color,
               color_hex: item.color_hex || '#334155',
-              stock: item.qty,
+              ...buildStockFields(item.qty),
               min_stock: 4,
-            })
-            .select('*')
-            .single();
+              low_stock_threshold: 4,
+            },
+            async (cleanPayload) => {
+              const res = await client
+                .from('product_variants')
+                .insert(cleanPayload)
+                .select('*')
+                .single();
+              return { data: res.data as ProductVariant | null, error: res.error };
+            }
+          );
 
-          await client.from('stock_movements').insert({
-            branch_id: tr.to_branch_id,
-            variant_id: (createdVar as ProductVariant | null)?.id || null,
-            product_name: item.product_name,
-            variant_label: `${item.size} / ${item.color}`,
-            type: 'transfer_in',
-            qty_change: item.qty,
-            previous_stock: 0,
-            new_stock: item.qty,
-            reason: `Terima dari ${branchName(tr.from_branch_id)} (${tr.transfer_no})`,
-            reference_id: tr.transfer_no,
-            user_id: profile?.id || null,
-            user_name: profile?.full_name || 'Staf',
-          });
+          await mutateWithSchemaFallback(
+            {
+              branch_id: tr.to_branch_id,
+              variant_id: createdVar?.id || null,
+              product_name: item.product_name,
+              variant_label: `${item.size} / ${item.color}`,
+              type: 'transfer_in',
+              qty_change: item.qty,
+              previous_stock: 0,
+              new_stock: item.qty,
+              reason: `Terima dari ${branchName(tr.from_branch_id)} (${tr.transfer_no})`,
+              reference_id: tr.transfer_no,
+              user_id: profile?.id || null,
+              user_name: profile?.full_name || 'Staf',
+            },
+            async (cleanPayload) => {
+              const res = await client.from('stock_movements').insert(cleanPayload);
+              return { data: res.data, error: res.error };
+            }
+          );
         }
       }
 
-      const { error } = await client
-        .from('stock_transfers')
-        .update({
+      const { error } = await mutateWithSchemaFallback(
+        {
           status: 'Diterima',
           received_by: profile?.full_name || 'Staf',
           received_at: new Date().toISOString(),
-        })
-        .eq('id', tr.id);
+        },
+        async (cleanPayload) => {
+          const res = await client
+            .from('stock_transfers')
+            .update(cleanPayload)
+            .eq('id', tr.id);
+          return { data: res.data, error: res.error };
+        }
+      );
 
       if (error) throw new Error(error.message);
 
@@ -429,6 +506,11 @@ export function TransfersPage() {
                     );
                   })}
                 </select>
+                {sourceVariants.length === 0 && (
+                  <p className="text-[11px] text-amber-700 pt-1">
+                    Belum ada varian dengan stok &gt; 0 di {branchName(fromBranchId)}. Pastikan produk &amp; stok sudah tersimpan di menu Inventori pada cabang asal ini.
+                  </p>
+                )}
               </div>
 
               {selectedItems.length > 0 && (

@@ -18,7 +18,13 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { normalizeProductRow, normalizeVariantRow, requireSupabase } from '../lib/supabase';
+import {
+  buildStockFields,
+  mutateWithSchemaFallback,
+  normalizeProductRow,
+  normalizeVariantRow,
+  requireSupabase,
+} from '../lib/supabase';
 import type {
   CartItem,
   ClothingCategory,
@@ -94,7 +100,7 @@ export function PosPage() {
     try {
       const client = requireSupabase();
       const [prodRes, varRes, custRes, heldRes] = await Promise.all([
-        client.from('products').select('*').eq('is_active', true).order('name', { ascending: true }),
+        client.from('products').select('*').order('name', { ascending: true }),
         client.from('product_variants').select('*').eq('branch_id', activeBranchId).order('size', { ascending: true }),
         client.from('customers').select('*').order('name', { ascending: true }),
         client
@@ -106,7 +112,9 @@ export function PosPage() {
 
       if (!prodRes.error && prodRes.data) {
         setProducts(
-          (prodRes.data as Record<string, unknown>[]).map((r) => normalizeProductRow(r) as unknown as Product)
+          (prodRes.data as Record<string, unknown>[])
+            .map((r) => normalizeProductRow(r) as unknown as Product)
+            .filter((p) => p.is_active !== false)
         );
       }
       if (!varRes.error && varRes.data) {
@@ -460,25 +468,37 @@ export function PosPage() {
       const prevStock = currentVar?.stock ?? item.max_stock;
       const nextStock = Math.max(0, prevStock - item.qty);
 
-      await client
-        .from('product_variants')
-        .update({ stock: nextStock, updated_at: new Date().toISOString() })
-        .eq('id', item.variant_id);
+      await mutateWithSchemaFallback(
+        { ...buildStockFields(nextStock), updated_at: new Date().toISOString() },
+        async (cleanPayload) => {
+          const res = await client
+            .from('product_variants')
+            .update(cleanPayload)
+            .eq('id', item.variant_id);
+          return { data: res.data, error: res.error };
+        }
+      );
 
-      await client.from('stock_movements').insert({
-        branch_id: activeBranchId,
-        variant_id: item.variant_id,
-        product_name: item.product_name,
-        variant_label: `${item.size} / ${item.color}`,
-        type: 'sale',
-        qty_change: -item.qty,
-        previous_stock: prevStock,
-        new_stock: nextStock,
-        reason: `Penjualan ${invoiceNo}`,
-        reference_id: invoiceNo,
-        user_id: profile?.id || null,
-        user_name: profile?.full_name || 'Kasir',
-      });
+      await mutateWithSchemaFallback(
+        {
+          branch_id: activeBranchId,
+          variant_id: item.variant_id,
+          product_name: item.product_name,
+          variant_label: `${item.size} / ${item.color}`,
+          type: 'sale',
+          qty_change: -item.qty,
+          previous_stock: prevStock,
+          new_stock: nextStock,
+          reason: `Penjualan ${invoiceNo}`,
+          reference_id: invoiceNo,
+          user_id: profile?.id || null,
+          user_name: profile?.full_name || 'Kasir',
+        },
+        async (cleanPayload) => {
+          const res = await client.from('stock_movements').insert(cleanPayload);
+          return { data: res.data, error: res.error };
+        }
+      );
     }
 
     // Update shift totals
