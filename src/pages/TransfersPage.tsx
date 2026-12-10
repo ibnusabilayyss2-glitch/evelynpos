@@ -10,7 +10,13 @@ import {
   normalizeVariantRow,
   requireSupabase,
 } from '../lib/supabase';
-import type { Product, ProductVariant, StockTransfer, TransferItemPayload } from '../types/pos';
+import type {
+  ClothingSize,
+  Product,
+  ProductVariant,
+  StockTransfer,
+  TransferItemPayload,
+} from '../types/pos';
 import { formatDateTime, generateCode } from '../utils/format';
 
 export function TransfersPage() {
@@ -29,26 +35,80 @@ export function TransfersPage() {
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const normalizeTransferStatus = (rawStatus: unknown): 'Dikirim' | 'Diterima' | 'Dibatalkan' => {
+    const s = String(rawStatus ?? '').toLowerCase().trim();
+    if (s === 'diterima' || s === 'received' || s === 'completed' || s === 'done') return 'Diterima';
+    if (s === 'dibatalkan' || s === 'cancelled' || s === 'canceled') return 'Dibatalkan';
+    return 'Dikirim';
+  };
+
   const fetchTransfers = useCallback(async () => {
     setLoading(true);
     try {
       const client = requireSupabase();
-      const [trRes, prodRes] = await Promise.all([
+      const [trRes, prodRes, allVarRes] = await Promise.all([
         client.from('stock_transfers').select('*').order('created_at', { ascending: false }),
         client.from('products').select('*'),
+        client.from('product_variants').select('*'),
       ]);
-      if (trRes.error) {
-        showToast(`Gagal memuat riwayat transfer: ${trRes.error.message}`, 'error');
-      } else if (trRes.data) {
-        setTransfers(trRes.data as StockTransfer[]);
-      }
+
+      let normalizedProducts: Product[] = [];
       if (prodRes.error) {
         showToast(`Gagal memuat produk: ${prodRes.error.message}`, 'error');
       } else if (prodRes.data) {
-        const normalized = (prodRes.data as Record<string, unknown>[])
+        normalizedProducts = (prodRes.data as Record<string, unknown>[])
           .map((r) => normalizeProductRow(r) as unknown as Product)
           .filter((p) => p.is_active !== false);
-        setProducts(normalized);
+        setProducts(normalizedProducts);
+      }
+
+      const variantsMap = new Map<string, ProductVariant>();
+      if (!allVarRes.error && allVarRes.data) {
+        for (const r of allVarRes.data as Record<string, unknown>[]) {
+          const nv = normalizeVariantRow(r) as unknown as ProductVariant;
+          variantsMap.set(nv.id, nv);
+        }
+      }
+
+      if (trRes.error) {
+        showToast(`Gagal memuat riwayat transfer: ${trRes.error.message}`, 'error');
+      } else if (trRes.data) {
+        const normalizedTransfers = (trRes.data as Record<string, unknown>[]).map((raw) => {
+          const rawItems = Array.isArray(raw.items) ? (raw.items as TransferItemPayload[]) : [];
+          let resolvedItems = rawItems;
+
+          if (resolvedItems.length === 0 && raw.product_id) {
+            const pId = String(raw.product_id);
+            const vId = String(raw.variant_id ?? raw.source_variant_id ?? '');
+            const matchedProd = normalizedProducts.find((p) => p.id === pId);
+            const matchedVar = vId ? variantsMap.get(vId) : undefined;
+            const qtyVal = Number(
+              raw.qty ?? raw.quantity ?? raw.stock ?? raw.stock_qty ?? raw.amount ?? 1
+            );
+            resolvedItems = [
+              {
+                product_id: pId,
+                product_name: String(raw.product_name ?? matchedProd?.name ?? matchedVar?.sku_variant ?? 'Produk'),
+                source_variant_id: vId,
+                sku_variant: String(raw.sku_variant ?? matchedVar?.sku_variant ?? ''),
+                size: String(raw.size ?? matchedVar?.size ?? 'All Size') as ClothingSize,
+                color: String(raw.color ?? matchedVar?.color ?? 'Signature'),
+                color_hex: String(raw.color_hex ?? matchedVar?.color_hex ?? '#334155'),
+                qty: qtyVal,
+              },
+            ];
+          }
+
+          return {
+            ...(raw as unknown as StockTransfer),
+            transfer_no: String(
+              raw.transfer_no ?? raw.transfer_number ?? raw.code ?? String(raw.id ?? '').slice(0, 8)
+            ),
+            status: normalizeTransferStatus(raw.status),
+            items: resolvedItems,
+          } as StockTransfer;
+        });
+        setTransfers(normalizedTransfers);
       }
     } catch (err) {
       showToast(`Gagal memuat transfer stok: ${(err as Error).message}`, 'error');
@@ -119,6 +179,34 @@ export function TransfersPage() {
     });
   };
 
+  const insertTransferRowWithFallbacks = async (
+    basePayload: Record<string, unknown>,
+    statusCandidates: string[]
+  ): Promise<{ error: { message: string } | null }> => {
+    const client = requireSupabase();
+    let lastError: { message: string } | null = null;
+
+    for (const statusVal of statusCandidates) {
+      const res = await mutateWithSchemaFallback(
+        { ...basePayload, status: statusVal },
+        async (cleanPayload) => {
+          const r = await client.from('stock_transfers').insert(cleanPayload);
+          return { data: r.data, error: r.error };
+        },
+        { uuidFallback: profile?.id || null }
+      );
+      if (!res.error) return { error: null };
+      lastError = res.error;
+      const lower = res.error.message.toLowerCase();
+      if (lower.includes('check constraint') || lower.includes('invalid input value for enum')) {
+        continue;
+      }
+      return res;
+    }
+
+    return { error: lastError };
+  };
+
   const handleCreateTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fromBranchId || !toBranchId || fromBranchId === toBranchId) {
@@ -143,24 +231,90 @@ export function TransfersPage() {
         }
       }
 
-      const { error } = await mutateWithSchemaFallback(
-        {
-          transfer_no: transferNo,
-          from_branch_id: fromBranchId,
-          to_branch_id: toBranchId,
-          status: 'Dikirim',
-          items: selectedItems,
-          notes: notes.trim(),
-          created_by: profile?.full_name || 'Staf',
-        },
-        async (cleanPayload) => {
-          const res = await client.from('stock_transfers').insert(cleanPayload);
-          return { data: res.data, error: res.error };
-        },
-        { uuidFallback: profile?.id || null }
-      );
+      const sendStatusCandidates = ['Dikirim', 'in_transit', 'pending', 'sent'];
+      const firstItem = selectedItems[0];
 
-      if (error) throw new Error(error.message);
+      // Attempt single transfer insert (includes per-item fields when 1 item so either schema succeeds)
+      const singlePayload: Record<string, unknown> = {
+        transfer_no: transferNo,
+        transfer_number: transferNo,
+        from_branch_id: fromBranchId,
+        to_branch_id: toBranchId,
+        items: selectedItems,
+        notes: notes.trim(),
+        created_by: profile?.full_name || 'Staf',
+      };
+
+      if (selectedItems.length === 1) {
+        Object.assign(singlePayload, {
+          product_id: firstItem.product_id,
+          variant_id: firstItem.source_variant_id,
+          product_name: firstItem.product_name,
+          sku_variant: firstItem.sku_variant,
+          size: firstItem.size,
+          color: firstItem.color,
+          ...buildStockFields(firstItem.qty),
+        });
+      }
+
+      const firstRes = await insertTransferRowWithFallbacks(singlePayload, sendStatusCandidates);
+
+      if (firstRes.error) {
+        const errLower = firstRes.error.message.toLowerCase();
+        const requiresPerItemRow =
+          selectedItems.length > 1 &&
+          (errLower.includes('product_id') || errLower.includes('variant_id')) &&
+          errLower.includes('not-null');
+
+        if (!requiresPerItemRow) {
+          throw new Error(firstRes.error.message);
+        }
+
+        // Legacy per-item stock_transfers table: insert one row per item
+        for (let idx = 0; idx < selectedItems.length; idx++) {
+          const item = selectedItems[idx];
+          const itemCode = idx === 0 ? transferNo : `${transferNo}-${idx + 1}`;
+          let rowRes = await insertTransferRowWithFallbacks(
+            {
+              transfer_no: transferNo,
+              transfer_number: transferNo,
+              from_branch_id: fromBranchId,
+              to_branch_id: toBranchId,
+              product_id: item.product_id,
+              variant_id: item.source_variant_id,
+              product_name: item.product_name,
+              sku_variant: item.sku_variant,
+              size: item.size,
+              color: item.color,
+              ...buildStockFields(item.qty),
+              notes: notes.trim(),
+              created_by: profile?.full_name || 'Staf',
+            },
+            sendStatusCandidates
+          );
+          if (rowRes.error && rowRes.error.message.toLowerCase().includes('duplicate key')) {
+            rowRes = await insertTransferRowWithFallbacks(
+              {
+                transfer_no: itemCode,
+                transfer_number: itemCode,
+                from_branch_id: fromBranchId,
+                to_branch_id: toBranchId,
+                product_id: item.product_id,
+                variant_id: item.source_variant_id,
+                product_name: item.product_name,
+                sku_variant: item.sku_variant,
+                size: item.size,
+                color: item.color,
+                ...buildStockFields(item.qty),
+                notes: notes.trim(),
+                created_by: profile?.full_name || 'Staf',
+              },
+              sendStatusCandidates
+            );
+          }
+          if (rowRes.error) throw new Error(rowRes.error.message);
+        }
+      }
 
       // Deduct source branch stock & record stock movements
       for (const item of selectedItems) {
@@ -217,7 +371,26 @@ export function TransfersPage() {
     try {
       const client = requireSupabase();
 
-      for (const item of tr.items) {
+      for (const rawItem of tr.items) {
+        let item = rawItem;
+        if ((!item.size || !item.color || item.size === 'All Size') && item.source_variant_id) {
+          const { data: srcRow } = await client
+            .from('product_variants')
+            .select('*')
+            .eq('id', item.source_variant_id)
+            .maybeSingle();
+          if (srcRow) {
+            const nv = normalizeVariantRow(srcRow as Record<string, unknown>) as unknown as ProductVariant;
+            item = {
+              ...item,
+              size: nv.size,
+              color: nv.color,
+              color_hex: nv.color_hex,
+              sku_variant: nv.sku_variant,
+            };
+          }
+        }
+
         // Find or create matching variant in destination branch
         const { data: existingVar } = await client
           .from('product_variants')
@@ -260,7 +433,8 @@ export function TransfersPage() {
             async (cleanPayload) => {
               const res = await client.from('stock_movements').insert(cleanPayload);
               return { data: res.data, error: res.error };
-            }
+            },
+            { uuidFallback: profile?.id || null }
           );
         } else {
           const { data: createdVar } = await mutateWithSchemaFallback<ProductVariant>(
@@ -305,28 +479,42 @@ export function TransfersPage() {
             async (cleanPayload) => {
               const res = await client.from('stock_movements').insert(cleanPayload);
               return { data: res.data, error: res.error };
-            }
+            },
+            { uuidFallback: profile?.id || null }
           );
         }
       }
 
-      const { error } = await mutateWithSchemaFallback(
-        {
-          status: 'Diterima',
-          received_by: profile?.full_name || 'Staf',
-          received_at: new Date().toISOString(),
-        },
-        async (cleanPayload) => {
-          const res = await client
-            .from('stock_transfers')
-            .update(cleanPayload)
-            .eq('id', tr.id);
-          return { data: res.data, error: res.error };
-        },
-        { uuidFallback: profile?.id || null }
-      );
+      const receiveStatusCandidates = ['Diterima', 'received', 'completed'];
+      let updErr: { message: string } | null = null;
+      for (const statusVal of receiveStatusCandidates) {
+        const res = await mutateWithSchemaFallback(
+          {
+            status: statusVal,
+            received_by: profile?.full_name || 'Staf',
+            received_at: new Date().toISOString(),
+          },
+          async (cleanPayload) => {
+            const r = await client
+              .from('stock_transfers')
+              .update(cleanPayload)
+              .eq('id', tr.id);
+            return { data: r.data, error: r.error };
+          },
+          { uuidFallback: profile?.id || null }
+        );
+        if (!res.error) {
+          updErr = null;
+          break;
+        }
+        updErr = res.error;
+        const lower = res.error.message.toLowerCase();
+        if (!(lower.includes('check constraint') || lower.includes('invalid input value for enum'))) {
+          break;
+        }
+      }
 
-      if (error) throw new Error(error.message);
+      if (updErr) throw new Error(updErr.message);
 
       showToast(`Transfer ${tr.transfer_no} diterima. Stok cabang tujuan bertambah otomatis.`, 'success');
       await fetchTransfers();
