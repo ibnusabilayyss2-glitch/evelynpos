@@ -8,6 +8,7 @@ import {
   Plus,
   Search,
   Shirt,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -33,6 +34,7 @@ import {
   CLOTHING_CATEGORIES,
   CLOTHING_SIZES,
   PRESET_FASHION_IMAGES,
+  STARTER_FASHION_CATALOG,
   formatDateTime,
   formatIDR,
   generateCode,
@@ -83,6 +85,7 @@ export function InventoryPage() {
   const [prodDesc, setProdDesc] = useState('');
   const [variantDrafts, setVariantDrafts] = useState<VariantDraft[]>(DEFAULT_VARIANTS_DRAFT);
   const [savingProduct, setSavingProduct] = useState(false);
+  const [seedingCatalog, setSeedingCatalog] = useState(false);
   const [uploadingSinglePhoto, setUploadingSinglePhoto] = useState(false);
   const [folderSyncOpen, setFolderSyncOpen] = useState(false);
 
@@ -195,6 +198,112 @@ export function InventoryPage() {
     setProdDesc('');
     setVariantDrafts([...DEFAULT_VARIANTS_DRAFT]);
     setProductModalOpen(true);
+  };
+
+  const handleSeedCatalog = async () => {
+    if (!activeBranchId) {
+      showToast('Pilih cabang aktif terlebih dahulu.', 'error');
+      return;
+    }
+    setSeedingCatalog(true);
+    try {
+      const client = requireSupabase();
+      let createdProducts = 0;
+      let createdVariants = 0;
+
+      for (const item of STARTER_FASHION_CATALOG) {
+        const existingProd = products.find(
+          (p) =>
+            (p.sku || '').toUpperCase() === item.sku.toUpperCase() ||
+            (p.name || '').trim().toLowerCase() === item.name.trim().toLowerCase()
+        );
+
+        let productId = existingProd?.id;
+        if (!productId) {
+          const { data: prodData, error: prodErr } = await mutateWithSchemaFallback<Product>(
+            {
+              sku: item.sku,
+              barcode: item.barcode,
+              name: item.name,
+              category: item.category,
+              brand: item.brand,
+              cost_price: item.cost_price,
+              sell_price: item.sell_price,
+              selling_price: item.sell_price,
+              image_url: item.image_url,
+              description: item.description,
+              is_active: true,
+            },
+            async (cleanPayload) => {
+              const res = await client
+                .from('products')
+                .insert(cleanPayload)
+                .select('*')
+                .single();
+              return { data: res.data as Product | null, error: res.error };
+            }
+          );
+          if (prodErr || !prodData) {
+            throw new Error(prodErr?.message || `Gagal menambah ${item.name}`);
+          }
+          productId = prodData.id;
+          createdProducts += 1;
+        }
+
+        const existingBranchVars = variantsByProduct.get(productId) || [];
+        for (const vd of item.variants) {
+          const alreadyHasVariant = existingBranchVars.some(
+            (v) => v.size === vd.size && v.color.toLowerCase() === vd.color.toLowerCase()
+          );
+          if (alreadyHasVariant) continue;
+
+          const colorCode = vd.color.replace(/\s+/g, '').slice(0, 3).toUpperCase() || 'CLR';
+          const skuVar = `${item.sku}-${vd.size.replace(/\s+/g, '')}-${colorCode}`;
+          const { error: varErr } = await mutateWithSchemaFallback<Record<string, unknown>[]>(
+            {
+              product_id: productId,
+              branch_id: activeBranchId,
+              sku_variant: skuVar,
+              sku: skuVar,
+              barcode: `${item.barcode}${vd.size}`,
+              size: vd.size,
+              color: vd.color,
+              color_hex: vd.color_hex,
+              ...buildStockFields(vd.stock),
+              min_stock: 4,
+              low_stock_threshold: 4,
+            },
+            async (cleanPayload) => {
+              const res = await client
+                .from('product_variants')
+                .upsert(cleanPayload, { onConflict: 'product_id,branch_id,size,color' })
+                .select('*');
+              if (res.error?.message?.toLowerCase().includes('no unique or exclusion constraint')) {
+                const ins = await client.from('product_variants').insert(cleanPayload).select('*');
+                return { data: ins.data as Record<string, unknown>[] | null, error: ins.error };
+              }
+              return { data: res.data as Record<string, unknown>[] | null, error: res.error };
+            }
+          );
+          if (varErr) throw new Error(varErr.message);
+          createdVariants += 1;
+        }
+      }
+
+      await loadData();
+      if (createdProducts === 0 && createdVariants === 0) {
+        showToast('Semua produk koleksi contoh sudah tersedia di cabang ini.', 'info');
+      } else {
+        showToast(
+          `Berhasil menambahkan ${createdProducts} produk koleksi & ${createdVariants} varian stok.`,
+          'success'
+        );
+      }
+    } catch (err) {
+      showToast(`Gagal mengisi katalog: ${(err as Error).message}`, 'error');
+    } finally {
+      setSeedingCatalog(false);
+    }
   };
 
   const openEditProduct = (product: Product) => {
@@ -500,7 +609,17 @@ export function InventoryPage() {
           </button>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleSeedCatalog}
+            disabled={seedingCatalog}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-xl transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            <Sparkles className="w-4 h-4 text-emerald-600" />
+            <span>{seedingCatalog ? 'Menambahkan...' : 'Isi Katalog Koleksi'}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setFolderSyncOpen(true)}

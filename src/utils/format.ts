@@ -44,19 +44,9 @@ export const PRESET_FASHION_IMAGES: { label: string; category: ClothingCategory;
     url: '/src/assets/images/kalcer_boxy_tee_1796893444821.jpg',
   },
   {
-    label: 'Workshirt Canvas Olive',
-    category: 'Kemeja',
-    url: '/src/assets/images/kalcer_workshirt_flannel_1796893444589.jpg',
-  },
-  {
-    label: 'Varsity Jacket Archive 92',
-    category: 'Jaket',
-    url: '/src/assets/images/kalcer_varsity_jacket_1796893444138.jpg',
-  },
-  {
-    label: 'Carpenter Denim Double-Knee',
-    category: 'Celana',
-    url: '/src/assets/images/kalcer_cargo_denim_1796893443194.jpg',
+    label: 'Oversized Heavyweight Tee',
+    category: 'Kaos',
+    url: '/src/assets/images/fashion_tee_oversized_1796892925970.jpg',
   },
   {
     label: 'Blokecore Knit Jersey',
@@ -64,11 +54,210 @@ export const PRESET_FASHION_IMAGES: { label: string; category: ClothingCategory;
     url: '/src/assets/images/kalcer_blokecore_jersey_1796893445431.jpg',
   },
   {
+    label: 'Workshirt Canvas Olive',
+    category: 'Kemeja',
+    url: '/src/assets/images/kalcer_workshirt_flannel_1796893444589.jpg',
+  },
+  {
+    label: 'Linen Camp Collar Shirt',
+    category: 'Kemeja',
+    url: '/src/assets/images/fashion_linen_shirt_1796892925639.jpg',
+  },
+  {
+    label: 'Varsity Jacket Archive 92',
+    category: 'Jaket',
+    url: '/src/assets/images/kalcer_varsity_jacket_1796893444138.jpg',
+  },
+  {
+    label: 'Selvedge Denim Jacket',
+    category: 'Jaket',
+    url: '/src/assets/images/fashion_denim_jacket_1796892928221.jpg',
+  },
+  {
+    label: 'Carpenter Denim Double-Knee',
+    category: 'Celana',
+    url: '/src/assets/images/kalcer_cargo_denim_1796893443194.jpg',
+  },
+  {
+    label: 'Pleated Wide Trousers',
+    category: 'Celana',
+    url: '/src/assets/images/fashion_trousers_pleated_1796892928227.jpg',
+  },
+  {
     label: 'Corduroy Cap & Beanie',
     category: 'Hijab/Aksesoris',
     url: '/src/assets/images/kalcer_beanie_cap_1796893444204.jpg',
   },
+  {
+    label: 'Cashmere Neck Scarf',
+    category: 'Hijab/Aksesoris',
+    url: '/src/assets/images/fashion_hijab_scarf_1796892929321.jpg',
+  },
+  {
+    label: 'Relaxed Resort Knit Set',
+    category: 'Dress',
+    url: '/src/assets/images/fashion_silk_dress_1796892928692.jpg',
+  },
 ];
+
+export interface StarterCatalogItem {
+  sku: string;
+  barcode: string;
+  name: string;
+  category: ClothingCategory;
+  brand: string;
+  cost_price: number;
+  sell_price: number;
+  image_url: string;
+  description: string;
+  variants: { size: ClothingSize; color: string; color_hex: string; stock: number }[];
+}
+
+export const STARTER_FASHION_CATALOG: StarterCatalogItem[] = [
+  {
+    sku: 'EVL-KMJ-101',
+    barcode: '899000201011',
+    name: 'Linen Camp Collar Shirt Sand',
+    category: 'Kemeja',
+    brand: 'Evelyn Culture',
+    cost_price: 145000,
+    sell_price: 329000,
+    image_url: '/src/assets/images/fashion_linen_shirt_1796892925639.jpg',
+    description: 'Kemeja kerah terbuka bahan linen blend adem potongan relaxed fit.',
+    variants: [
+      { size: 'M', color: 'Sand Cream', color_hex: '#D6C7B2', stock: 12 },
+      { size: 'L', color: 'Sand Cream', color_hex: '#D6C7B2', stock: 15 },
+      { size: 'XL', color: 'Washed Black', color_hex: '#18181B', stock: 10 },
+    ],
+  },
+  {
+    sku: 'EVL-KMJ-102',
+    barcode: '899000201028',
+    name: 'Workshirt Heavy Canvas Boxy',
+    category: 'Kemeja',
+    brand: 'Evelyn Workwear',
+    cost_price: 165000,
+    sell_price: 389000,
+    image_url: '/src/assets/images/kalcer_workshirt_flannel_1796893444589.jpg',
+    description: 'Kemeja kerja kanvas 12oz potongan boxy dengan dua saku utilitas depan.',
+    variants: [
+      { size: 'M', color: 'Olive Drab', color_hex: '#4D5D43', stock: 10 },
+      { size: 'L', color: 'Olive Drab', color_hex: '#4D5D43', stock: 14 },
+      { size: 'XL', color: 'Charcoal', color_hex: '#334155', stock: 8 },
+    ],
+  },
+  {
+    sku: 'EVL-CLN-201',
+    barcode: '899000202018',
+    name: 'Pleated Wide Trousers Charcoal',
+    category: 'Celana',
+    brand: 'Evelyn Atelier',
+    cost_price: 195000,
+    sell_price: 449000,
+    image_url: '/src/assets/images/fashion_trousers_pleated_1796892928227.jpg',
+    description: 'Celana bahan lipit depan potongan wide-leg jatuh rapi untuk smart casual.',
+    variants: [
+      { size: 'M', color: 'Charcoal', color_hex: '#334155', stock: 12 },
+      { size: 'L', color: 'Charcoal', color_hex: '#334155', stock: 16 },
+      { size: 'XL', color: 'Washed Black', color_hex: '#18181B', stock: 11 },
+    ],
+  },
+  {
+    sku: 'EVL-CLN-202',
+    barcode: '899000202025',
+    name: 'Cargo Twill Parachute Pants',
+    category: 'Celana',
+    brand: 'Evelyn Workwear',
+    cost_price: 185000,
+    sell_price: 419000,
+    image_url: '/src/assets/images/kalcer_cargo_denim_1796893443194.jpg',
+    description: 'Celana kargo twill saku samping ganda dengan tali serut di bagian bawah.',
+    variants: [
+      { size: 'M', color: 'Olive Drab', color_hex: '#4D5D43', stock: 10 },
+      { size: 'L', color: 'Washed Black', color_hex: '#18181B', stock: 15 },
+      { size: 'XL', color: 'Washed Black', color_hex: '#18181B', stock: 9 },
+    ],
+  },
+  {
+    sku: 'EVL-JKT-301',
+    barcode: '899000203015',
+    name: 'Raw Selvedge Trucker Jacket',
+    category: 'Jaket',
+    brand: 'Evelyn Archive',
+    cost_price: 295000,
+    sell_price: 649000,
+    image_url: '/src/assets/images/fashion_denim_jacket_1796892928221.jpg',
+    description: 'Jaket denim raw selvedge 14oz dengan jahitan kontras klasik.',
+    variants: [
+      { size: 'M', color: 'Raw Indigo', color_hex: '#1E293B', stock: 8 },
+      { size: 'L', color: 'Raw Indigo', color_hex: '#1E293B', stock: 12 },
+      { size: 'XL', color: 'Washed Black', color_hex: '#18181B', stock: 7 },
+    ],
+  },
+  {
+    sku: 'EVL-TEE-401',
+    barcode: '899000204012',
+    name: 'Heavyweight Oversized Tee 240gsm',
+    category: 'Kaos',
+    brand: 'Evelyn Culture',
+    cost_price: 85000,
+    sell_price: 199000,
+    image_url: '/src/assets/images/fashion_tee_oversized_1796892925970.jpg',
+    description: 'Kaos katun combed heavyweight 240gsm kerah tebal rib 3cm.',
+    variants: [
+      { size: 'M', color: 'Ash Grey', color_hex: '#94A3B8', stock: 18 },
+      { size: 'L', color: 'Washed Black', color_hex: '#18181B', stock: 22 },
+      { size: 'XL', color: 'Ivory', color_hex: '#E7E5E4', stock: 14 },
+    ],
+  },
+  {
+    sku: 'EVL-BLK-402',
+    barcode: '899000204029',
+    name: 'Blokecore Knit Polo Jersey',
+    category: 'Kaos',
+    brand: 'Evelyn Terrace',
+    cost_price: 175000,
+    sell_price: 399000,
+    image_url: '/src/assets/images/kalcer_blokecore_jersey_1796893445431.jpg',
+    description: 'Jersey rajut kerah retro bergaya terrace blokecore stripe.',
+    variants: [
+      { size: 'M', color: 'Forest Green', color_hex: '#14532D', stock: 10 },
+      { size: 'L', color: 'Forest Green', color_hex: '#14532D', stock: 14 },
+      { size: 'XL', color: 'Navy', color_hex: '#1E3A5F', stock: 9 },
+    ],
+  },
+  {
+    sku: 'EVL-ACC-501',
+    barcode: '899000205019',
+    name: 'Fisherman Ribbed Beanie & Scarf',
+    category: 'Hijab/Aksesoris',
+    brand: 'Evelyn Culture',
+    cost_price: 75000,
+    sell_price: 179000,
+    image_url: '/src/assets/images/fashion_hijab_scarf_1796892929321.jpg',
+    description: 'Aksesori rajut lembut harian untuk melengkapi gaya kasual.',
+    variants: [
+      { size: 'All Size', color: 'Taupe Sand', color_hex: '#A8A29E', stock: 20 },
+      { size: 'All Size', color: 'Washed Black', color_hex: '#18181B', stock: 18 },
+    ],
+  },
+  {
+    sku: 'EVL-KNT-601',
+    barcode: '899000206016',
+    name: 'Relaxed Knit & Resort Set',
+    category: 'Dress',
+    brand: 'Evelyn Atelier',
+    cost_price: 235000,
+    sell_price: 529000,
+    image_url: '/src/assets/images/fashion_silk_dress_1796892928692.jpg',
+    description: 'Setelan knitwear & resort drape ringan untuk tampilan effortless.',
+    variants: [
+      { size: 'M', color: 'Ivory', color_hex: '#E7E5E4', stock: 8 },
+      { size: 'L', color: 'Washed Black', color_hex: '#18181B', stock: 10 },
+    ],
+  },
+];
+
 
 export const EXPENSE_CATEGORIES = [
   'Sewa Toko',
