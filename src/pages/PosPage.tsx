@@ -476,7 +476,25 @@ export function PosPage() {
       return;
     }
 
-    const tx = normalizeTransactionRow(txData) as unknown as Transaction;
+    const normalizedTx = normalizeTransactionRow(txData) as unknown as Transaction;
+    const tx: Transaction = {
+      ...normalizedTx,
+      invoice_no: normalizedTx.invoice_no || invoiceNo,
+      cashier_name:
+        txData.cashier_name ? String(txData.cashier_name) : profile?.full_name || 'Kasir',
+      customer_name:
+        txData.customer_name
+          ? String(txData.customer_name)
+          : selectedCustomer?.name || 'Pelanggan Umum',
+      payment_method:
+        txData.payment_method || txData.method
+          ? normalizedTx.payment_method
+          : paymentPayload.paymentMethod,
+      payment_details:
+        Array.isArray(txData.payment_details) && txData.payment_details.length > 0
+          ? (txData.payment_details as PaymentSplitEntry[])
+          : paymentPayload.paymentDetails,
+    };
 
     const insertedItems: TransactionItem[] = [];
     for (const item of cart) {
@@ -485,6 +503,7 @@ export function PosPage() {
       const { data: tiRow } = await mutateWithSchemaFallback<Record<string, unknown>>(
         {
           transaction_id: tx.id,
+          branch_id: activeBranchId,
           product_id: item.product_id,
           variant_id: item.variant_id,
           product_name: item.product_name,
@@ -507,6 +526,7 @@ export function PosPage() {
           subtotal: lineSub,
           total: lineSub,
           line_total: lineSub,
+          total_price: lineSub,
           notes: item.notes,
           returned_qty: 0,
         },
@@ -608,6 +628,28 @@ export function PosPage() {
     }
 
     const customerPhone = selectedCustomer?.phone;
+    const receiptItems: TransactionItem[] =
+      insertedItems.length > 0
+        ? insertedItems
+        : cart.map((item, idx) => ({
+            id: `local-${idx}`,
+            transaction_id: tx.id,
+            product_id: item.product_id,
+            variant_id: item.variant_id,
+            product_name: item.product_name,
+            sku_variant: item.sku_variant,
+            size: item.size,
+            color: item.color,
+            qty: item.qty,
+            unit_price: item.unit_price,
+            unit_cost: item.unit_cost,
+            discount_type: item.discount_type,
+            discount_value: item.discount_value,
+            discount_amount: calcCartItemDiscount(item),
+            subtotal: calcCartItemSubtotal(item),
+            notes: item.notes,
+            returned_qty: 0,
+          }));
 
     // Reset cart & refresh catalog stock
     setPaymentModalOpen(false);
@@ -618,7 +660,7 @@ export function PosPage() {
     setManualTxDiscount(0);
     setReceiptData({
       transaction: tx,
-      items: (insertedItems as TransactionItem[]) || [],
+      items: receiptItems,
       customerPhone,
     });
     await fetchCatalogAndCustomers();

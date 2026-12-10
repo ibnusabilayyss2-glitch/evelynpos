@@ -59,11 +59,14 @@ export function displayActorLabel(value: unknown, currentProfile?: { id?: string
  */
 export async function mutateWithSchemaFallback<T = Record<string, unknown>>(
   payload: Record<string, unknown>,
-  executor: (cleanPayload: Record<string, unknown>) => Promise<{ data: T | null; error: { message: string } | null }>,
+  executor: (cleanPayload: Record<string, unknown>) => Promise<{
+    data: T | null;
+    error: { message: string; details?: string } | null;
+  }>,
   options?: { uuidFallback?: string | null }
-): Promise<{ data: T | null; error: { message: string } | null }> {
+): Promise<{ data: T | null; error: { message: string; details?: string } | null }> {
   const working: Record<string, unknown> = { ...payload };
-  const maxAttempts = Object.keys(working).length * 2 + 2;
+  const maxAttempts = Object.keys(working).length * 3 + 4;
   const fallbackUuid = options?.uuidFallback && isUuidString(options.uuidFallback) ? options.uuidFallback : null;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -95,6 +98,48 @@ export async function mutateWithSchemaFallback<T = Record<string, unknown>>(
         }
       }
       if (replaced) continue;
+    }
+
+    const fkMatch = res.error.message.match(/violates foreign key constraint\s+"([^"]+)"/i);
+    if (fkMatch) {
+      const constraintName = fkMatch[1].toLowerCase();
+      const detailMatch = res.error.details?.match(/Key\s+\(([^)]+)\)=/i);
+      const fkColFromDetail = detailMatch?.[1]?.trim();
+
+      const optionalFkCandidates = [
+        'shift_id',
+        'cashier_id',
+        'user_id',
+        'customer_id',
+        'created_by',
+        'received_by',
+        'processed_by',
+        'recorded_by',
+        'updated_by',
+        'approved_by',
+      ];
+
+      let matchedKey: string | undefined;
+      if (fkColFromDetail && Object.prototype.hasOwnProperty.call(working, fkColFromDetail)) {
+        matchedKey = fkColFromDetail;
+      } else {
+        const candidateKeys = Object.keys(working)
+          .filter((k) => k !== 'id' && working[k] !== undefined)
+          .sort((a, b) => b.length - a.length);
+        matchedKey =
+          candidateKeys.find((k) => constraintName.includes(k.toLowerCase())) ||
+          optionalFkCandidates.find((k) => k in working && working[k] !== null && working[k] !== undefined);
+      }
+
+      if (matchedKey && Object.prototype.hasOwnProperty.call(working, matchedKey)) {
+        if (working[matchedKey] !== null && working[matchedKey] !== undefined) {
+          working[matchedKey] = null;
+          continue;
+        } else {
+          delete working[matchedKey];
+          continue;
+        }
+      }
     }
 
     return res;

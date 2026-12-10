@@ -267,7 +267,8 @@ export function ReturnsPage() {
               async (cleanPayload) => {
                 const res = await client.from('stock_movements').insert(cleanPayload);
                 return { data: res.data, error: res.error };
-              }
+              },
+              { uuidFallback: profile?.id || null }
             );
           }
         }
