@@ -4,6 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import {
   buildStockFields,
+  displayActorLabel,
   mutateWithSchemaFallback,
   normalizeVariantRow,
   requireSupabase,
@@ -255,18 +256,26 @@ export function ReturnsPage() {
 
       const finalRefund = returnType === 'Retur' ? refundTotal : 0;
 
-      await client.from('returns').insert({
-        return_no: returnNo,
-        transaction_id: selectedTx.id,
-        invoice_no: selectedTx.invoice_no,
-        branch_id: activeBranchId,
-        type: returnType,
-        reason,
-        refund_amount: finalRefund,
-        exchange_diff: 0,
-        items: chosenItems,
-        processed_by: profile?.full_name || 'Staf',
-      });
+      const { error: retErr } = await mutateWithSchemaFallback(
+        {
+          return_no: returnNo,
+          transaction_id: selectedTx.id,
+          invoice_no: selectedTx.invoice_no,
+          branch_id: activeBranchId,
+          type: returnType,
+          reason,
+          refund_amount: finalRefund,
+          exchange_diff: 0,
+          items: chosenItems,
+          processed_by: profile?.full_name || 'Staf',
+        },
+        async (cleanPayload) => {
+          const res = await client.from('returns').insert(cleanPayload);
+          return { data: res.data, error: res.error };
+        },
+        { uuidFallback: profile?.id || null }
+      );
+      if (retErr) throw new Error(retErr.message);
 
       const allReturned = txItems.every((it) => {
         const added = chosenItems.find((c) => c.transaction_item_id === it.id)?.qty || 0;
@@ -533,7 +542,7 @@ export function ReturnsPage() {
                         <span className="font-mono">{r.return_no}</span> · {r.type} ({r.invoice_no})
                       </p>
                       <p className="text-[11px] text-slate-500 mt-0.5">
-                        Alasan: {r.reason} · Oleh {r.processed_by} · {formatDateTime(r.created_at)}
+                        Alasan: {r.reason} · Oleh {displayActorLabel(r.processed_by, profile)} · {formatDateTime(r.created_at)}
                       </p>
                     </div>
                     <div className="text-right font-mono tabular-nums">

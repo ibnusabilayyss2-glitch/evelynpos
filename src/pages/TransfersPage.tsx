@@ -4,6 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import {
   buildStockFields,
+  displayActorLabel,
   mutateWithSchemaFallback,
   normalizeProductRow,
   normalizeVariantRow,
@@ -134,12 +135,36 @@ export function TransfersPage() {
       const client = requireSupabase();
       const transferNo = generateCode('TRF');
 
-      // Validate and deduct source branch stock
+      // Validate source branch stock before writing transfer
       for (const item of selectedItems) {
         const srcVar = sourceVariants.find((v) => v.id === item.source_variant_id);
         if (!srcVar || item.qty <= 0 || item.qty > srcVar.stock) {
           throw new Error(`Stok ${item.product_name} (${item.size}) tidak mencukupi.`);
         }
+      }
+
+      const { error } = await mutateWithSchemaFallback(
+        {
+          transfer_no: transferNo,
+          from_branch_id: fromBranchId,
+          to_branch_id: toBranchId,
+          status: 'Dikirim',
+          items: selectedItems,
+          notes: notes.trim(),
+          created_by: profile?.full_name || 'Staf',
+        },
+        async (cleanPayload) => {
+          const res = await client.from('stock_transfers').insert(cleanPayload);
+          return { data: res.data, error: res.error };
+        },
+        { uuidFallback: profile?.id || null }
+      );
+
+      if (error) throw new Error(error.message);
+
+      // Deduct source branch stock & record stock movements
+      for (const item of selectedItems) {
+        const srcVar = sourceVariants.find((v) => v.id === item.source_variant_id)!;
         const nextStock = srcVar.stock - item.qty;
         const { error: decErr } = await mutateWithSchemaFallback(
           { ...buildStockFields(nextStock), updated_at: new Date().toISOString() },
@@ -171,27 +196,10 @@ export function TransfersPage() {
           async (cleanPayload) => {
             const res = await client.from('stock_movements').insert(cleanPayload);
             return { data: res.data, error: res.error };
-          }
+          },
+          { uuidFallback: profile?.id || null }
         );
       }
-
-      const { error } = await mutateWithSchemaFallback(
-        {
-          transfer_no: transferNo,
-          from_branch_id: fromBranchId,
-          to_branch_id: toBranchId,
-          status: 'Dikirim',
-          items: selectedItems,
-          notes: notes.trim(),
-          created_by: profile?.full_name || 'Staf',
-        },
-        async (cleanPayload) => {
-          const res = await client.from('stock_transfers').insert(cleanPayload);
-          return { data: res.data, error: res.error };
-        }
-      );
-
-      if (error) throw new Error(error.message);
 
       showToast(`Surat jalan transfer ${transferNo} berhasil dikirim.`, 'success');
       setCreateOpen(false);
@@ -314,7 +322,8 @@ export function TransfersPage() {
             .update(cleanPayload)
             .eq('id', tr.id);
           return { data: res.data, error: res.error };
-        }
+        },
+        { uuidFallback: profile?.id || null }
       );
 
       if (error) throw new Error(error.message);
@@ -377,7 +386,9 @@ export function TransfersPage() {
                     <td className="py-3.5 px-4">
                       <p className="font-mono font-semibold text-slate-900">{tr.transfer_no}</p>
                       <p className="text-[11px] text-slate-500 mt-0.5">{formatDateTime(tr.created_at)}</p>
-                      <p className="text-[11px] text-slate-400">Oleh {tr.created_by}</p>
+                      <p className="text-[11px] text-slate-400">
+                        Oleh {displayActorLabel(tr.created_by, profile)}
+                      </p>
                     </td>
                     <td className="py-3.5 px-4">
                       <div className="flex items-center gap-2 text-slate-800 font-medium">
@@ -415,7 +426,7 @@ export function TransfersPage() {
                       </span>
                       {tr.received_at && (
                         <p className="text-[11px] text-slate-400 mt-0.5">
-                          Diterima {tr.received_by}
+                          Diterima {displayActorLabel(tr.received_by, profile)}
                         </p>
                       )}
                     </td>

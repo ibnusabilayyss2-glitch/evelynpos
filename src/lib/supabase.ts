@@ -35,26 +35,68 @@ export function requireSupabase(): SupabaseClient {
   return supabase;
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuidString(value: unknown): boolean {
+  return typeof value === 'string' && UUID_REGEX.test(value.trim());
+}
+
+export function displayActorLabel(value: unknown, currentProfile?: { id?: string; full_name?: string } | null): string {
+  const str = String(value ?? '').trim();
+  if (!str) return 'Staf';
+  if (isUuidString(str)) {
+    if (currentProfile?.id && str.toLowerCase() === currentProfile.id.toLowerCase()) {
+      return currentProfile.full_name || 'Staf';
+    }
+    return 'Staf Cabang';
+  }
+  return str;
+}
+
 /**
- * Menjalankan insert/update/upsert dan otomatis menghapus kolom opsional
- * jika database Supabase lama belum memiliki kolom tersebut di schema cache.
+ * Menjalankan insert/update/upsert dan otomatis menyesuaikan payload
+ * jika skema Supabase lama memiliki perbedaan kolom atau tipe UUID vs teks.
  */
 export async function mutateWithSchemaFallback<T = Record<string, unknown>>(
   payload: Record<string, unknown>,
-  executor: (cleanPayload: Record<string, unknown>) => Promise<{ data: T | null; error: { message: string } | null }>
+  executor: (cleanPayload: Record<string, unknown>) => Promise<{ data: T | null; error: { message: string } | null }>,
+  options?: { uuidFallback?: string | null }
 ): Promise<{ data: T | null; error: { message: string } | null }> {
   const working: Record<string, unknown> = { ...payload };
-  const maxAttempts = Object.keys(working).length + 1;
+  const maxAttempts = Object.keys(working).length * 2 + 2;
+  const fallbackUuid = options?.uuidFallback && isUuidString(options.uuidFallback) ? options.uuidFallback : null;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const res = await executor(working);
     if (!res.error) return res;
 
-    const match = res.error.message.match(/Could not find the '([^']+)' column/i);
-    if (match && match[1] && Object.prototype.hasOwnProperty.call(working, match[1])) {
-      delete working[match[1]];
+    const colMatch = res.error.message.match(/Could not find the '([^']+)' column/i);
+    if (colMatch && colMatch[1] && Object.prototype.hasOwnProperty.call(working, colMatch[1])) {
+      delete working[colMatch[1]];
       continue;
     }
+
+    const uuidMatch = res.error.message.match(/invalid input syntax for type uuid:\s*"([^"]*)"/i);
+    if (uuidMatch) {
+      const badVal = uuidMatch[1];
+      let replaced = false;
+      for (const [k, v] of Object.entries(working)) {
+        if (typeof v === 'string' && v === badVal) {
+          working[k] = fallbackUuid;
+          replaced = true;
+        }
+      }
+      if (!replaced) {
+        for (const k of ['created_by', 'received_by', 'processed_by', 'recorded_by', 'user_id', 'cashier_id']) {
+          if (k in working && typeof working[k] === 'string' && !isUuidString(working[k])) {
+            working[k] = fallbackUuid;
+            replaced = true;
+          }
+        }
+      }
+      if (replaced) continue;
+    }
+
     return res;
   }
 

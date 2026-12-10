@@ -13,7 +13,7 @@ import {
 import { Download, Plus, Printer, Trash2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { requireSupabase } from '../lib/supabase';
+import { displayActorLabel, mutateWithSchemaFallback, requireSupabase } from '../lib/supabase';
 import type { Expense, ReturnRecord, Shift, Transaction, TransactionItem } from '../types/pos';
 import {
   EXPENSE_CATEGORIES,
@@ -245,14 +245,21 @@ export function ReportsPage() {
     setSavingExp(true);
     try {
       const client = requireSupabase();
-      const { error } = await client.from('expenses').insert({
-        branch_id: targetBranch,
-        category: expCategory,
-        description: expDesc.trim(),
-        amount: Number(expAmount),
-        expense_date: expDate,
-        recorded_by: profile?.full_name || 'Staf',
-      });
+      const { error } = await mutateWithSchemaFallback(
+        {
+          branch_id: targetBranch,
+          category: expCategory,
+          description: expDesc.trim(),
+          amount: Number(expAmount),
+          expense_date: expDate,
+          recorded_by: profile?.full_name || 'Staf',
+        },
+        async (cleanPayload) => {
+          const res = await client.from('expenses').insert(cleanPayload);
+          return { data: res.data, error: res.error };
+        },
+        { uuidFallback: profile?.id || null }
+      );
       if (error) throw new Error(error.message);
       showToast('Pengeluaran operasional dicatat.', 'success');
       setExpDesc('');
@@ -741,7 +748,7 @@ export function ReportsPage() {
                         <td className="py-3 px-4">
                           <p className="font-semibold text-slate-900">{ex.category}</p>
                           <p className="text-[11px] text-slate-500">
-                            {ex.description} · Dicatat {ex.recorded_by}
+                            {ex.description} · Dicatat {displayActorLabel(ex.recorded_by, profile)}
                           </p>
                         </td>
                         <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-rose-600">
