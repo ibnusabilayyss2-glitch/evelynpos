@@ -94,9 +94,14 @@ export const PRESET_FASHION_IMAGES: { label: string; category: ClothingCategory;
     url: '/src/assets/images/fashion_hijab_scarf_1796892929321.jpg',
   },
   {
-    label: 'Relaxed Resort Knit Set',
+    label: 'Waffle Knit Cardigan Charcoal',
     category: 'Dress',
-    url: '/src/assets/images/fashion_silk_dress_1796892928692.jpg',
+    url: '/src/assets/images/kalcer_knit_cardigan_1796909727757.jpg',
+  },
+  {
+    label: 'Cable-Knit Sweater Set Sage',
+    category: 'Dress',
+    url: '/src/assets/images/kalcer_knit_crewneck_1796909728871.jpg',
   },
 ];
 
@@ -244,16 +249,32 @@ export const STARTER_FASHION_CATALOG: StarterCatalogItem[] = [
   {
     sku: 'EVL-KNT-601',
     barcode: '899000206016',
-    name: 'Relaxed Knit & Resort Set',
+    name: 'Waffle Knit Cardigan & Polo Set',
     category: 'Dress',
     brand: 'Evelyn Atelier',
     cost_price: 235000,
     sell_price: 529000,
-    image_url: '/src/assets/images/fashion_silk_dress_1796892928692.jpg',
-    description: 'Setelan knitwear & resort drape ringan untuk tampilan effortless.',
+    image_url: '/src/assets/images/kalcer_knit_cardigan_1796909727757.jpg',
+    description: 'Cardigan rajut waffle heavyweight dengan setelan polo knit kerah klasik.',
     variants: [
-      { size: 'M', color: 'Ivory', color_hex: '#E7E5E4', stock: 8 },
-      { size: 'L', color: 'Washed Black', color_hex: '#18181B', stock: 10 },
+      { size: 'M', color: 'Washed Charcoal', color_hex: '#334155', stock: 10 },
+      { size: 'L', color: 'Ivory Cream', color_hex: '#E7E5E4', stock: 12 },
+    ],
+  },
+  {
+    sku: 'EVL-KNT-602',
+    barcode: '899000206023',
+    name: 'Cable-Knit Crewneck Lounge Set',
+    category: 'Dress',
+    brand: 'Evelyn Atelier',
+    cost_price: 265000,
+    sell_price: 589000,
+    image_url: '/src/assets/images/kalcer_knit_crewneck_1796909728871.jpg',
+    description: 'Setelan crewneck dan celana rajut cable-knit sage olive super nyaman.',
+    variants: [
+      { size: 'M', color: 'Sage Olive', color_hex: '#6B7A5E', stock: 8 },
+      { size: 'L', color: 'Sage Olive', color_hex: '#6B7A5E', stock: 10 },
+      { size: 'XL', color: 'Oatmeal', color_hex: '#D6C7B2', stock: 6 },
     ],
   },
 ];

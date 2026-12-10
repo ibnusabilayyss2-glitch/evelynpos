@@ -84,7 +84,9 @@ export function InventoryPage() {
   const [prodImage, setProdImage] = useState(PRESET_FASHION_IMAGES[0].url);
   const [prodDesc, setProdDesc] = useState('');
   const [variantDrafts, setVariantDrafts] = useState<VariantDraft[]>(DEFAULT_VARIANTS_DRAFT);
+  const [removedVariantIds, setRemovedVariantIds] = useState<string[]>([]);
   const [savingProduct, setSavingProduct] = useState(false);
+  const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
   const [seedingCatalog, setSeedingCatalog] = useState(false);
   const [uploadingSinglePhoto, setUploadingSinglePhoto] = useState(false);
   const [folderSyncOpen, setFolderSyncOpen] = useState(false);
@@ -119,7 +121,9 @@ export function InventoryPage() {
         showToast(`Gagal memuat produk: ${prodRes.error.message}`, 'error');
       } else if (prodRes.data) {
         setProducts(
-          (prodRes.data as Record<string, unknown>[]).map((r) => normalizeProductRow(r) as unknown as Product)
+          (prodRes.data as Record<string, unknown>[])
+            .map((r) => normalizeProductRow(r) as unknown as Product)
+            .filter((p) => p.is_active !== false)
         );
       }
       if (varRes.error) {
@@ -197,6 +201,7 @@ export function InventoryPage() {
     setProdImage(matchedPreset.url);
     setProdDesc('');
     setVariantDrafts([...DEFAULT_VARIANTS_DRAFT]);
+    setRemovedVariantIds([]);
     setProductModalOpen(true);
   };
 
@@ -219,7 +224,28 @@ export function InventoryPage() {
         );
 
         let productId = existingProd?.id;
-        if (!productId) {
+        if (existingProd) {
+          const needsKnitRefresh =
+            !existingProd.image_url ||
+            existingProd.image_url.includes('fashion_silk_dress');
+          if (needsKnitRefresh) {
+            await mutateWithSchemaFallback(
+              {
+                name: item.name,
+                image_url: item.image_url,
+                description: item.description,
+                is_active: true,
+              },
+              async (cleanPayload) => {
+                const res = await client
+                  .from('products')
+                  .update(cleanPayload)
+                  .eq('id', existingProd.id);
+                return { data: res.data, error: res.error };
+              }
+            );
+          }
+        } else {
           const { data: prodData, error: prodErr } = await mutateWithSchemaFallback<Product>(
             {
               sku: item.sku,
@@ -244,12 +270,45 @@ export function InventoryPage() {
             }
           );
           if (prodErr || !prodData) {
-            throw new Error(prodErr?.message || `Gagal menambah ${item.name}`);
+            // If SKU already exists (e.g. previously archived), reactivate and update it
+            if (prodErr?.message?.toLowerCase().includes('duplicate')) {
+              const { data: existingBySku } = await client
+                .from('products')
+                .select('*')
+                .eq('sku', item.sku)
+                .maybeSingle();
+              if (existingBySku) {
+                productId = (existingBySku as Product).id;
+                await mutateWithSchemaFallback(
+                  {
+                    name: item.name,
+                    category: item.category,
+                    image_url: item.image_url,
+                    description: item.description,
+                    is_active: true,
+                  },
+                  async (cleanPayload) => {
+                    const res = await client
+                      .from('products')
+                      .update(cleanPayload)
+                      .eq('id', productId!);
+                    return { data: res.data, error: res.error };
+                  }
+                );
+                createdProducts += 1;
+              } else {
+                throw new Error(prodErr.message);
+              }
+            } else {
+              throw new Error(prodErr?.message || `Gagal menambah ${item.name}`);
+            }
+          } else {
+            productId = prodData.id;
+            createdProducts += 1;
           }
-          productId = prodData.id;
-          createdProducts += 1;
         }
 
+        if (!productId) continue;
         const existingBranchVars = variantsByProduct.get(productId) || [];
         for (const vd of item.variants) {
           const alreadyHasVariant = existingBranchVars.some(
@@ -317,6 +376,7 @@ export function InventoryPage() {
     setProdSell(String(product.sell_price ?? 0));
     setProdImage(product.image_url || PRESET_FASHION_IMAGES[0].url);
     setProdDesc(product.description || '');
+    setRemovedVariantIds([]);
     const existingVars = variantsByProduct.get(product.id) || [];
     setVariantDrafts(
       existingVars.length > 0
@@ -465,6 +525,29 @@ export function InventoryPage() {
         }
       }
 
+      // Remove deleted variants if user clicked trash inside Edit modal
+      if (editingProduct && removedVariantIds.length > 0) {
+        for (const rmId of removedVariantIds) {
+          const { error: rmErr } = await client
+            .from('product_variants')
+            .delete()
+            .eq('id', rmId);
+          if (rmErr) {
+            // If variant already used in transactions/movements, zero its stock instead
+            await mutateWithSchemaFallback(
+              { ...buildStockFields(0), updated_at: new Date().toISOString() },
+              async (cleanPayload) => {
+                const res = await client
+                  .from('product_variants')
+                  .update(cleanPayload)
+                  .eq('id', rmId);
+                return { data: res.data, error: res.error };
+              }
+            );
+          }
+        }
+      }
+
       showToast(
         editingProduct
           ? `Produk "${payload.name}" diperbarui.`
@@ -472,6 +555,7 @@ export function InventoryPage() {
         'success'
       );
       setProductModalOpen(false);
+      setRemovedVariantIds([]);
       await loadData();
     } catch (err) {
       showToast((err as Error).message, 'error');
@@ -481,17 +565,48 @@ export function InventoryPage() {
   };
 
   const handleDeleteProduct = async (product: Product) => {
+    setDeletingProductId(product.id);
     try {
       const client = requireSupabase();
-      const { error } = await client.from('products').delete().eq('id', product.id);
-      if (error) {
-        showToast(`Gagal menghapus produk: ${error.message}`, 'error');
+
+      // 1. Hapus varian cabang/produk yang tidak terikat riwayat transaksi terlebih dahulu
+      await client.from('product_variants').delete().eq('product_id', product.id);
+
+      // 2. Coba hapus produk langsung & verifikasi baris benar-benar terhapus
+      const { data: deletedRows, error: delErr } = await client
+        .from('products')
+        .delete()
+        .eq('id', product.id)
+        .select('*');
+
+      if (!delErr && deletedRows && deletedRows.length > 0) {
+        showToast(`Produk "${product.name}" berhasil dihapus.`, 'info');
+        await loadData();
         return;
       }
-      showToast(`Produk "${product.name}" dihapus.`, 'info');
-      await loadData();
+
+      // 3. Jika terhalang relasi transaksi/transfer atau policy DELETE, arsipkan agar hilang dari kasir & stok aktif
+      const { data: archivedRows, error: archErr } = await client
+        .from('products')
+        .update({ is_active: false })
+        .eq('id', product.id)
+        .select('*');
+
+      if (!archErr && archivedRows && archivedRows.length > 0) {
+        showToast(
+          `Produk "${product.name}" memiliki riwayat transaksi/mutasi, sehingga diarsipkan dari daftar aktif.`,
+          'info'
+        );
+        await loadData();
+        return;
+      }
+
+      const reason = delErr?.message || archErr?.message || 'Izin hapus (RLS) di Supabase belum aktif.';
+      showToast(`Gagal menghapus produk: ${reason}`, 'error');
     } catch (err) {
-      showToast((err as Error).message, 'error');
+      showToast(`Gagal menghapus produk: ${(err as Error).message}`, 'error');
+    } finally {
+      setDeletingProductId(null);
     }
   };
 
@@ -810,9 +925,11 @@ export function InventoryPage() {
                             </button>
                             <button
                               type="button"
+                              disabled={deletingProductId === p.id}
                               onClick={() => handleDeleteProduct(p)}
-                              className="inline-flex items-center p-1.5 text-slate-400 hover:text-rose-600 rounded-lg ml-1"
+                              className="inline-flex items-center p-1.5 text-slate-400 hover:text-rose-600 rounded-lg ml-1 disabled:opacity-40"
                               aria-label="Hapus produk"
+                              title="Hapus produk"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1085,23 +1202,43 @@ export function InventoryPage() {
                         key={img.url}
                         type="button"
                         onClick={() => setProdImage(img.url)}
-                        className={`px-2.5 py-1.5 text-[11px] rounded-lg border transition-colors ${
+                        className={`inline-flex items-center gap-1.5 px-2 py-1 text-[11px] rounded-lg border transition-colors ${
                           prodImage === img.url
                             ? 'border-emerald-600 bg-emerald-50 text-emerald-900 font-medium'
                             : 'border-slate-200 text-slate-600 hover:bg-slate-50'
                         }`}
                       >
-                        {img.label}
+                        <img
+                          src={img.url}
+                          alt={img.label}
+                          className="w-5 h-5 rounded object-cover shrink-0 bg-slate-100"
+                        />
+                        <span>{img.label}</span>
                       </button>
                     ))}
                   </div>
-                  <input
-                    type="text"
-                    value={prodImage}
-                    onChange={(e) => setProdImage(e.target.value)}
-                    placeholder="URL gambar produk..."
-                    className="w-full px-3.5 py-2 text-xs font-mono border border-slate-200 rounded-xl mt-1"
-                  />
+                  <div className="flex items-center gap-3 mt-1">
+                    <div className="w-11 h-11 rounded-lg border border-slate-200 bg-slate-100 overflow-hidden shrink-0">
+                      {prodImage ? (
+                        <img
+                          src={prodImage}
+                          alt="Preview produk"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-slate-400">
+                          <Shirt className="w-4 h-4" />
+                        </div>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      value={prodImage}
+                      onChange={(e) => setProdImage(e.target.value)}
+                      placeholder="URL gambar produk..."
+                      className="flex-1 px-3.5 py-2 text-xs font-mono border border-slate-200 rounded-xl"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1220,9 +1357,12 @@ export function InventoryPage() {
                         <button
                           type="button"
                           disabled={variantDrafts.length <= 1}
-                          onClick={() =>
-                            setVariantDrafts((prev) => prev.filter((_, i) => i !== idx))
-                          }
+                          onClick={() => {
+                            if (vd.id) {
+                              setRemovedVariantIds((prev) => [...prev, vd.id!]);
+                            }
+                            setVariantDrafts((prev) => prev.filter((_, i) => i !== idx));
+                          }}
                           className="p-1 text-slate-400 hover:text-rose-600 disabled:opacity-30"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
