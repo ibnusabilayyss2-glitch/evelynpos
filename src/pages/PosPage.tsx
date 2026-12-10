@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { requireSupabase } from '../lib/supabase';
+import { normalizeProductRow, normalizeVariantRow, requireSupabase } from '../lib/supabase';
 import type {
   CartItem,
   ClothingCategory,
@@ -104,8 +104,16 @@ export function PosPage() {
           .order('created_at', { ascending: false }),
       ]);
 
-      if (!prodRes.error && prodRes.data) setProducts(prodRes.data as Product[]);
-      if (!varRes.error && varRes.data) setVariants(varRes.data as ProductVariant[]);
+      if (!prodRes.error && prodRes.data) {
+        setProducts(
+          (prodRes.data as Record<string, unknown>[]).map((r) => normalizeProductRow(r) as unknown as Product)
+        );
+      }
+      if (!varRes.error && varRes.data) {
+        setVariants(
+          (varRes.data as Record<string, unknown>[]).map((r) => normalizeVariantRow(r) as unknown as ProductVariant)
+        );
+      }
       if (!custRes.error && custRes.data) setCustomers(custRes.data as Customer[]);
       if (!heldRes.error && heldRes.data) setHeldCarts(heldRes.data as HeldCart[]);
     } catch (err) {

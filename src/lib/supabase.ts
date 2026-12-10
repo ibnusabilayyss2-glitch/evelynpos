@@ -61,6 +61,48 @@ export async function mutateWithSchemaFallback<T = Record<string, unknown>>(
   return executor(working);
 }
 
+export function normalizeProductRow<T extends Record<string, unknown>>(raw: T): T & {
+  sku: string;
+  barcode: string;
+  name: string;
+  brand: string;
+  cost_price: number;
+  sell_price: number;
+  image_url: string;
+  description: string;
+  is_active: boolean;
+} {
+  return {
+    ...raw,
+    sku: String(raw.sku ?? ''),
+    barcode: String(raw.barcode ?? ''),
+    name: String(raw.name ?? ''),
+    brand: String(raw.brand ?? 'Evelyn Culture'),
+    cost_price: Number(raw.cost_price ?? raw.purchase_price ?? raw.buy_price ?? raw.hpp ?? 0),
+    sell_price: Number(raw.sell_price ?? raw.selling_price ?? raw.price ?? 0),
+    image_url: String(raw.image_url ?? ''),
+    description: String(raw.description ?? ''),
+    is_active: raw.is_active !== false,
+  };
+}
+
+export function normalizeVariantRow<T extends Record<string, unknown>>(raw: T): T & {
+  sku_variant: string;
+  barcode: string;
+  color_hex: string;
+  stock: number;
+  min_stock: number;
+} {
+  return {
+    ...raw,
+    sku_variant: String(raw.sku_variant ?? raw.sku ?? ''),
+    barcode: String(raw.barcode ?? ''),
+    color_hex: String(raw.color_hex ?? '#18181B'),
+    stock: Number(raw.stock ?? raw.qty ?? 0),
+    min_stock: Number(raw.min_stock ?? raw.low_stock_threshold ?? 5),
+  };
+}
+
 export function translateAuthError(message: string): string {
   const lower = message.toLowerCase();
   if (lower.includes('invalid login credentials')) {

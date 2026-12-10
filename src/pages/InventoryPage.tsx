@@ -14,7 +14,12 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { mutateWithSchemaFallback, requireSupabase } from '../lib/supabase';
+import {
+  mutateWithSchemaFallback,
+  normalizeProductRow,
+  normalizeVariantRow,
+  requireSupabase,
+} from '../lib/supabase';
 import type {
   ClothingCategory,
   ClothingSize,
@@ -106,8 +111,16 @@ export function InventoryPage() {
           .limit(100),
       ]);
 
-      if (!prodRes.error && prodRes.data) setProducts(prodRes.data as Product[]);
-      if (!varRes.error && varRes.data) setVariants(varRes.data as ProductVariant[]);
+      if (!prodRes.error && prodRes.data) {
+        setProducts(
+          (prodRes.data as Record<string, unknown>[]).map((r) => normalizeProductRow(r) as unknown as Product)
+        );
+      }
+      if (!varRes.error && varRes.data) {
+        setVariants(
+          (varRes.data as Record<string, unknown>[]).map((r) => normalizeVariantRow(r) as unknown as ProductVariant)
+        );
+      }
       if (!movRes.error && movRes.data) setMovements(movRes.data as StockMovement[]);
     } catch (err) {
       showToast(`Gagal memuat inventori: ${(err as Error).message}`, 'error');
@@ -205,14 +218,17 @@ export function InventoryPage() {
     setSavingProduct(true);
     try {
       const client = requireSupabase();
+      const costVal = Number(prodCost || 0);
+      const sellVal = Number(prodSell || 0);
       const payload = {
         sku: prodSku.trim().toUpperCase(),
         barcode: prodBarcode.trim(),
         name: prodName.trim(),
         category: prodCategory,
-        brand: prodBrand.trim() || 'Evelyn Atelier',
-        cost_price: Number(prodCost || 0),
-        sell_price: Number(prodSell || 0),
+        brand: prodBrand.trim() || 'Evelyn Culture',
+        cost_price: costVal,
+        sell_price: sellVal,
+        selling_price: sellVal,
         image_url: sanitizeImageUrl(prodImage) || PRESET_FASHION_IMAGES[0].url,
         description: prodDesc.trim(),
         is_active: true,
@@ -256,6 +272,7 @@ export function InventoryPage() {
               stock: Math.max(0, Number(vd.stock)),
               min_stock: Math.max(0, Number(vd.min_stock)),
               sku_variant: skuVar,
+              sku: skuVar,
               updated_at: new Date().toISOString(),
             },
             async (cleanPayload) => {
@@ -273,6 +290,7 @@ export function InventoryPage() {
               product_id: productId,
               branch_id: activeBranchId,
               sku_variant: skuVar,
+              sku: skuVar,
               barcode: `${payload.barcode || payload.sku}${vd.size}`,
               size: vd.size,
               color: vd.color.trim() || 'Signature',
@@ -284,6 +302,10 @@ export function InventoryPage() {
               const res = await client
                 .from('product_variants')
                 .upsert(cleanPayload, { onConflict: 'product_id,branch_id,size,color' });
+              if (res.error?.message?.toLowerCase().includes('no unique or exclusion constraint')) {
+                const ins = await client.from('product_variants').insert(cleanPayload);
+                return { data: ins.data, error: ins.error };
+              }
               return { data: res.data, error: res.error };
             }
           );
