@@ -158,6 +158,14 @@ export function InventoryPage() {
       .filter((x) => Boolean(x.product));
   }, [variants, products]);
 
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { Semua: products.length };
+    for (const p of products) {
+      counts[p.category] = (counts[p.category] || 0) + 1;
+    }
+    return counts;
+  }, [products]);
+
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
@@ -172,15 +180,18 @@ export function InventoryPage() {
   }, [products, categoryFilter, search]);
 
   const openCreateProduct = () => {
+    const initialCat: ClothingCategory = categoryFilter === 'Semua' ? 'Kaos' : categoryFilter;
+    const matchedPreset =
+      PRESET_FASHION_IMAGES.find((img) => img.category === initialCat) || PRESET_FASHION_IMAGES[0];
     setEditingProduct(null);
     setProdSku(generateCode('EVL'));
     setProdBarcode(`899${Math.floor(100000000 + Math.random() * 900000000)}`);
     setProdName('');
-    setProdCategory('Kaos');
+    setProdCategory(initialCat);
     setProdBrand('Evelyn Culture');
     setProdCost('');
     setProdSell('');
-    setProdImage(PRESET_FASHION_IMAGES[0].url);
+    setProdImage(matchedPreset.url);
     setProdDesc('');
     setVariantDrafts([...DEFAULT_VARIANTS_DRAFT]);
     setProductModalOpen(true);
@@ -505,7 +516,7 @@ export function InventoryPage() {
             className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
-            <span>Tambah Produk Baju</span>
+            <span>Tambah Produk</span>
           </button>
         </div>
       </div>
@@ -520,7 +531,7 @@ export function InventoryPage() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari nama baju, SKU, atau brand..."
+                placeholder="Cari nama produk, SKU, atau brand..."
                 className="w-full pl-10 pr-4 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600"
               />
             </div>
@@ -529,13 +540,40 @@ export function InventoryPage() {
               onChange={(e) => setCategoryFilter(e.target.value as 'Semua' | ClothingCategory)}
               className="px-3.5 py-2 text-xs font-medium bg-white border border-slate-200 rounded-xl"
             >
-              <option value="Semua">Semua Kategori</option>
+              <option value="Semua">Semua Kategori ({categoryCounts.Semua || 0})</option>
               {CLOTHING_CATEGORIES.map((c) => (
                 <option key={c} value={c}>
-                  {CATEGORY_LABELS[c]}
+                  {CATEGORY_LABELS[c]} ({categoryCounts[c] || 0})
                 </option>
               ))}
             </select>
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {(['Semua', ...CLOTHING_CATEGORIES] as const).map((cat) => {
+              const count = categoryCounts[cat] || 0;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategoryFilter(cat)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors ${
+                    categoryFilter === cat
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                  }`}
+                >
+                  <span>{cat === 'Semua' ? 'Semua' : CATEGORY_LABELS[cat]}</span>
+                  <span
+                    className={`text-[10px] font-mono tabular-nums ${
+                      categoryFilter === cat ? 'text-slate-300' : 'text-slate-400'
+                    }`}
+                  >
+                    ({count})
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -838,7 +876,15 @@ export function InventoryPage() {
                   <label className="block text-xs font-medium text-slate-700">Kategori</label>
                   <select
                     value={prodCategory}
-                    onChange={(e) => setProdCategory(e.target.value as ClothingCategory)}
+                    onChange={(e) => {
+                      const nextCat = e.target.value as ClothingCategory;
+                      setProdCategory(nextCat);
+                      const isUsingPreset = PRESET_FASHION_IMAGES.some((img) => img.url === prodImage);
+                      if (!editingProduct && isUsingPreset) {
+                        const matched = PRESET_FASHION_IMAGES.find((img) => img.category === nextCat);
+                        if (matched) setProdImage(matched.url);
+                      }
+                    }}
                     className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl bg-white"
                   >
                     {CLOTHING_CATEGORIES.map((c) => (

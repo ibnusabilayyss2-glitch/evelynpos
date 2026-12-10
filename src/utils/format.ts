@@ -24,6 +24,7 @@ export const POS_FILTER_CATEGORIES: ClothingCategory[] = [
   'Jaket',
   'Celana',
   'Hijab/Aksesoris',
+  'Dress',
 ];
 
 export const CLOTHING_SIZES: ClothingSize[] = [

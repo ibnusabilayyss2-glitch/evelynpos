@@ -156,6 +156,14 @@ export function PosPage() {
     return map;
   }, [variants]);
 
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { Semua: products.length };
+    for (const p of products) {
+      counts[p.category] = (counts[p.category] || 0) + 1;
+    }
+    return counts;
+  }, [products]);
+
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return products.filter((p) => {
@@ -709,20 +717,30 @@ export function PosPage() {
           </div>
 
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            {(['Semua', ...POS_FILTER_CATEGORIES] as const).map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setActiveCategory(cat)}
-                className={`px-3.5 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors ${
-                  activeCategory === cat
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
-                }`}
-              >
-                {cat === 'Semua' ? 'Semua' : CATEGORY_LABELS[cat]}
-              </button>
-            ))}
+            {(['Semua', ...POS_FILTER_CATEGORIES] as const).map((cat) => {
+              const count = categoryCounts[cat] || 0;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setActiveCategory(cat)}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors ${
+                    activeCategory === cat
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
+                  }`}
+                >
+                  <span>{cat === 'Semua' ? 'Semua' : CATEGORY_LABELS[cat]}</span>
+                  <span
+                    className={`text-[10px] font-mono tabular-nums ${
+                      activeCategory === cat ? 'text-slate-300' : 'text-slate-400'
+                    }`}
+                  >
+                    ({count})
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 

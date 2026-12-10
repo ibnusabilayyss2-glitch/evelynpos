@@ -148,10 +148,51 @@ export async function mutateWithSchemaFallback<T = Record<string, unknown>>(
   return executor(working);
 }
 
+export function normalizeCategoryValue(
+  rawCategory: unknown
+): 'Kaos' | 'Kemeja' | 'Jaket' | 'Celana' | 'Dress' | 'Hijab/Aksesoris' {
+  const val = String(rawCategory ?? '').trim();
+  if (
+    val === 'Kaos' ||
+    val === 'Kemeja' ||
+    val === 'Jaket' ||
+    val === 'Celana' ||
+    val === 'Dress' ||
+    val === 'Hijab/Aksesoris'
+  ) {
+    return val;
+  }
+  const lower = val.toLowerCase();
+  if (lower.includes('celana') || lower.includes('pants') || lower.includes('denim') || lower.includes('cargo')) {
+    return 'Celana';
+  }
+  if (lower.includes('kemeja') || lower.includes('workshirt') || lower.includes('flannel') || lower.includes('shirt')) {
+    return 'Kemeja';
+  }
+  if (lower.includes('jaket') || lower.includes('jacket') || lower.includes('varsity') || lower.includes('hoodie')) {
+    return 'Jaket';
+  }
+  if (
+    lower.includes('topi') ||
+    lower.includes('beanie') ||
+    lower.includes('tas') ||
+    lower.includes('aksesoris') ||
+    lower.includes('hijab') ||
+    lower.includes('cap')
+  ) {
+    return 'Hijab/Aksesoris';
+  }
+  if (lower.includes('knit') || lower.includes('setelan') || lower.includes('dress')) {
+    return 'Dress';
+  }
+  return 'Kaos';
+}
+
 export function normalizeProductRow<T extends Record<string, unknown>>(raw: T): T & {
   sku: string;
   barcode: string;
   name: string;
+  category: 'Kaos' | 'Kemeja' | 'Jaket' | 'Celana' | 'Dress' | 'Hijab/Aksesoris';
   brand: string;
   cost_price: number;
   sell_price: number;
@@ -164,6 +205,7 @@ export function normalizeProductRow<T extends Record<string, unknown>>(raw: T): 
     sku: String(raw.sku ?? ''),
     barcode: String(raw.barcode ?? ''),
     name: String(raw.name ?? ''),
+    category: normalizeCategoryValue(raw.category),
     brand: String(raw.brand ?? 'Evelyn Culture'),
     cost_price: Number(raw.cost_price ?? raw.purchase_price ?? raw.buy_price ?? raw.hpp ?? 0),
     sell_price: Number(raw.sell_price ?? raw.selling_price ?? raw.price ?? 0),
