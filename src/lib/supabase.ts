@@ -35,6 +35,32 @@ export function requireSupabase(): SupabaseClient {
   return supabase;
 }
 
+/**
+ * Menjalankan insert/update/upsert dan otomatis menghapus kolom opsional
+ * jika database Supabase lama belum memiliki kolom tersebut di schema cache.
+ */
+export async function mutateWithSchemaFallback<T = Record<string, unknown>>(
+  payload: Record<string, unknown>,
+  executor: (cleanPayload: Record<string, unknown>) => Promise<{ data: T | null; error: { message: string } | null }>
+): Promise<{ data: T | null; error: { message: string } | null }> {
+  const working: Record<string, unknown> = { ...payload };
+  const maxAttempts = Object.keys(working).length + 1;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const res = await executor(working);
+    if (!res.error) return res;
+
+    const match = res.error.message.match(/Could not find the '([^']+)' column/i);
+    if (match && match[1] && Object.prototype.hasOwnProperty.call(working, match[1])) {
+      delete working[match[1]];
+      continue;
+    }
+    return res;
+  }
+
+  return executor(working);
+}
+
 export function translateAuthError(message: string): string {
   const lower = message.toLowerCase();
   if (lower.includes('invalid login credentials')) {

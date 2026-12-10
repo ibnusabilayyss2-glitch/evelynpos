@@ -136,15 +136,15 @@ export function PosPage() {
       if (!q) return true;
       const pVariants = variantsByProduct.get(p.id) || [];
       const matchesProduct =
-        p.name.toLowerCase().includes(q) ||
-        p.sku.toLowerCase().includes(q) ||
-        p.barcode.toLowerCase().includes(q) ||
-        p.brand.toLowerCase().includes(q);
+        (p.name || '').toLowerCase().includes(q) ||
+        (p.sku || '').toLowerCase().includes(q) ||
+        (p.barcode || '').toLowerCase().includes(q) ||
+        (p.brand || '').toLowerCase().includes(q);
       const matchesVariant = pVariants.some(
         (v) =>
-          v.sku_variant.toLowerCase().includes(q) ||
-          v.barcode.toLowerCase().includes(q) ||
-          v.color.toLowerCase().includes(q)
+          (v.sku_variant || '').toLowerCase().includes(q) ||
+          (v.barcode || '').toLowerCase().includes(q) ||
+          (v.color || '').toLowerCase().includes(q)
       );
       return matchesProduct || matchesVariant;
     });
@@ -202,8 +202,8 @@ export function PosPage() {
 
     const exactVariant = variants.find(
       (v) =>
-        v.barcode.toLowerCase() === q ||
-        v.sku_variant.toLowerCase() === q
+        (v.barcode || '').toLowerCase() === q ||
+        (v.sku_variant || '').toLowerCase() === q
     );
     if (exactVariant) {
       const prod = products.find((p) => p.id === exactVariant.product_id);
@@ -216,7 +216,7 @@ export function PosPage() {
     }
 
     const exactProduct = products.find(
-      (p) => p.barcode.toLowerCase() === q || p.sku.toLowerCase() === q
+      (p) => (p.barcode || '').toLowerCase() === q || (p.sku || '').toLowerCase() === q
     );
     if (exactProduct) {
       const pVars = (variantsByProduct.get(exactProduct.id) || []).filter((v) => v.stock > 0);

@@ -77,6 +77,17 @@ CREATE TABLE IF NOT EXISTS public.product_variants (
   UNIQUE (product_id, branch_id, size, color)
 );
 
+-- Pastikan kolom opsional ada jika tabel sudah dibuat sebelumnya
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS barcode TEXT DEFAULT '';
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS brand TEXT NOT NULL DEFAULT 'Evelyn Culture';
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS description TEXT DEFAULT '';
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS image_url TEXT DEFAULT '';
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE public.product_variants ADD COLUMN IF NOT EXISTS barcode TEXT DEFAULT '';
+ALTER TABLE public.product_variants ADD COLUMN IF NOT EXISTS color_hex TEXT NOT NULL DEFAULT '#334155';
+ALTER TABLE public.product_variants ADD COLUMN IF NOT EXISTS min_stock INTEGER NOT NULL DEFAULT 5;
+ALTER TABLE public.product_variants ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
 -- 6. TABEL PELANGGAN / MEMBER (CUSTOMERS)
 CREATE TABLE IF NOT EXISTS public.customers (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -399,4 +410,7 @@ DROP POLICY IF EXISTS "product_images_auth_delete" ON storage.objects;
 CREATE POLICY "product_images_auth_delete"
   ON storage.objects FOR DELETE TO authenticated
   USING (bucket_id = 'product-images');
+
+-- Segarkan schema cache PostgREST Supabase agar kolom baru langsung terbaca
+NOTIFY pgrst, 'reload schema';
 

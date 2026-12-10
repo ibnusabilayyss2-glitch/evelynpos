@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { requireSupabase } from '../lib/supabase';
+import { mutateWithSchemaFallback, requireSupabase } from '../lib/supabase';
 import type {
   ClothingCategory,
   ClothingSize,
@@ -146,9 +146,9 @@ export function InventoryPage() {
       if (categoryFilter !== 'Semua' && p.category !== categoryFilter) return false;
       if (!q) return true;
       return (
-        p.name.toLowerCase().includes(q) ||
-        p.sku.toLowerCase().includes(q) ||
-        p.brand.toLowerCase().includes(q)
+        (p.name || '').toLowerCase().includes(q) ||
+        (p.sku || '').toLowerCase().includes(q) ||
+        (p.brand || '').toLowerCase().includes(q)
       );
     });
   }, [products, categoryFilter, search]);
@@ -170,15 +170,15 @@ export function InventoryPage() {
 
   const openEditProduct = (product: Product) => {
     setEditingProduct(product);
-    setProdSku(product.sku);
-    setProdBarcode(product.barcode);
-    setProdName(product.name);
+    setProdSku(product.sku || '');
+    setProdBarcode(product.barcode || '');
+    setProdName(product.name || '');
     setProdCategory(product.category);
-    setProdBrand(product.brand);
-    setProdCost(String(product.cost_price));
-    setProdSell(String(product.sell_price));
+    setProdBrand(product.brand || 'Evelyn Culture');
+    setProdCost(String(product.cost_price ?? 0));
+    setProdSell(String(product.sell_price ?? 0));
     setProdImage(product.image_url || PRESET_FASHION_IMAGES[0].url);
-    setProdDesc(product.description);
+    setProdDesc(product.description || '');
     const existingVars = variantsByProduct.get(product.id) || [];
     setVariantDrafts(
       existingVars.length > 0
@@ -186,9 +186,9 @@ export function InventoryPage() {
             id: v.id,
             size: v.size,
             color: v.color,
-            color_hex: v.color_hex,
+            color_hex: v.color_hex || '#18181B',
             stock: v.stock,
-            min_stock: v.min_stock,
+            min_stock: v.min_stock ?? 4,
           }))
         : [...DEFAULT_VARIANTS_DRAFT]
     );
@@ -220,19 +220,27 @@ export function InventoryPage() {
 
       let productId = editingProduct?.id;
       if (editingProduct) {
-        const { error } = await client
-          .from('products')
-          .update(payload)
-          .eq('id', editingProduct.id);
+        const { error } = await mutateWithSchemaFallback(payload, async (cleanPayload) => {
+          const res = await client
+            .from('products')
+            .update(cleanPayload)
+            .eq('id', editingProduct.id)
+            .select('*')
+            .single();
+          return { data: res.data, error: res.error };
+        });
         if (error) throw new Error(error.message);
       } else {
-        const { data, error } = await client
-          .from('products')
-          .insert(payload)
-          .select('*')
-          .single();
+        const { data, error } = await mutateWithSchemaFallback<Product>(payload, async (cleanPayload) => {
+          const res = await client
+            .from('products')
+            .insert(cleanPayload)
+            .select('*')
+            .single();
+          return { data: res.data as Product | null, error: res.error };
+        });
         if (error || !data) throw new Error(error?.message || 'Gagal membuat produk');
-        productId = (data as Product).id;
+        productId = data.id;
       }
 
       // Upsert variants for activeBranchId
@@ -240,9 +248,8 @@ export function InventoryPage() {
         const colorCode = vd.color.replace(/\s+/g, '').slice(0, 3).toUpperCase() || 'CLR';
         const skuVar = `${payload.sku}-${vd.size.replace(/\s+/g, '')}-${colorCode}`;
         if (vd.id) {
-          await client
-            .from('product_variants')
-            .update({
+          const { error: varErr } = await mutateWithSchemaFallback(
+            {
               size: vd.size,
               color: vd.color.trim() || 'Signature',
               color_hex: vd.color_hex,
@@ -250,10 +257,18 @@ export function InventoryPage() {
               min_stock: Math.max(0, Number(vd.min_stock)),
               sku_variant: skuVar,
               updated_at: new Date().toISOString(),
-            })
-            .eq('id', vd.id);
+            },
+            async (cleanPayload) => {
+              const res = await client
+                .from('product_variants')
+                .update(cleanPayload)
+                .eq('id', vd.id!);
+              return { data: res.data, error: res.error };
+            }
+          );
+          if (varErr) throw new Error(varErr.message);
         } else {
-          await client.from('product_variants').upsert(
+          const { error: varErr } = await mutateWithSchemaFallback(
             {
               product_id: productId,
               branch_id: activeBranchId,
@@ -265,8 +280,14 @@ export function InventoryPage() {
               stock: Math.max(0, Number(vd.stock)),
               min_stock: Math.max(0, Number(vd.min_stock)),
             },
-            { onConflict: 'product_id,branch_id,size,color' }
+            async (cleanPayload) => {
+              const res = await client
+                .from('product_variants')
+                .upsert(cleanPayload, { onConflict: 'product_id,branch_id,size,color' });
+              return { data: res.data, error: res.error };
+            }
           );
+          if (varErr) throw new Error(varErr.message);
         }
       }
 
