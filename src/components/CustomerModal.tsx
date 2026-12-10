@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Phone, Search, UserPlus, X } from 'lucide-react';
-import { mutateWithSchemaFallback, requireSupabase } from '../lib/supabase';
+import { mutateWithSchemaFallback, normalizeCustomerRow, requireSupabase } from '../lib/supabase';
 import { useToast } from '../contexts/ToastContext';
 import type { Customer } from '../types/pos';
 import { formatIDR } from '../utils/format';
@@ -43,10 +43,11 @@ export function CustomerModal({
     setCreating(true);
     try {
       const client = requireSupabase();
-      const { data, error } = await mutateWithSchemaFallback<Customer>(
+      const { data, error } = await mutateWithSchemaFallback<Record<string, unknown>>(
         {
           name: name.trim(),
           phone: phone.trim(),
+          phone_number: phone.trim(),
           email: email.trim(),
         },
         async (cleanPayload) => {
@@ -55,16 +56,16 @@ export function CustomerModal({
             .insert(cleanPayload)
             .select('*')
             .single();
-          return { data: res.data as Customer | null, error: res.error };
+          return { data: res.data as Record<string, unknown> | null, error: res.error };
         }
       );
 
-      if (error) {
-        showToast(`Gagal menambah pelanggan: ${error.message}`, 'error');
+      if (error || !data) {
+        showToast(`Gagal menambah pelanggan: ${error?.message || 'Error'}`, 'error');
         return;
       }
 
-      const created = data as Customer;
+      const created = normalizeCustomerRow(data) as unknown as Customer;
       onCustomerCreated(created);
       onSelect(created);
       showToast(`Member baru "${created.name}" berhasil ditambahkan.`, 'success');

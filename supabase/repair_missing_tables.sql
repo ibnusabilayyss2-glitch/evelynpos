@@ -1,15 +1,13 @@
 -- ============================================================================
--- evelynPOS — Skrip Perbaikan Tabel yang Belum Ada (Aman untuk Database Lama)
--- Jalankan seluruh skrip ini SEKALI di Supabase -> SQL Editor -> Run.
--- Tidak menghapus data lama Anda.
+-- evelynPOS — Skrip Perbaikan Tabel yang Belum Ada (100% Aman, Tanpa Konflik)
+-- Paste seluruh skrip ini ke Supabase -> SQL Editor -> klik Run.
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
--- 1. Pastikan tabel shifts (Buka/Tutup Shift Laci Kasir) tersedia
 CREATE TABLE IF NOT EXISTS public.shifts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  branch_id UUID NOT NULL REFERENCES public.branches(id) ON DELETE CASCADE,
+  branch_id UUID NOT NULL,
   cashier_id UUID,
   cashier_name TEXT NOT NULL DEFAULT 'Kasir',
   opening_cash NUMERIC(14, 2) NOT NULL DEFAULT 0,
@@ -24,7 +22,6 @@ CREATE TABLE IF NOT EXISTS public.shifts (
   closed_at TIMESTAMPTZ
 );
 
--- 2. Pastikan tabel customers tersedia
 CREATE TABLE IF NOT EXISTS public.customers (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name TEXT NOT NULL,
@@ -36,11 +33,10 @@ CREATE TABLE IF NOT EXISTS public.customers (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 3. Pastikan tabel transactions tersedia
 CREATE TABLE IF NOT EXISTS public.transactions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   invoice_no TEXT NOT NULL UNIQUE,
-  branch_id UUID NOT NULL REFERENCES public.branches(id) ON DELETE RESTRICT,
+  branch_id UUID NOT NULL,
   shift_id UUID,
   cashier_id UUID,
   cashier_name TEXT NOT NULL DEFAULT 'Kasir',
@@ -62,10 +58,9 @@ CREATE TABLE IF NOT EXISTS public.transactions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 4. Pastikan tabel transaction_items tersedia
 CREATE TABLE IF NOT EXISTS public.transaction_items (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  transaction_id UUID NOT NULL REFERENCES public.transactions(id) ON DELETE CASCADE,
+  transaction_id UUID NOT NULL,
   product_id UUID,
   variant_id UUID,
   product_name TEXT NOT NULL,
@@ -83,10 +78,9 @@ CREATE TABLE IF NOT EXISTS public.transaction_items (
   returned_qty INTEGER NOT NULL DEFAULT 0
 );
 
--- 5. Pastikan tabel held_carts (Parkir Transaksi) tersedia
 CREATE TABLE IF NOT EXISTS public.held_carts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  branch_id UUID NOT NULL REFERENCES public.branches(id) ON DELETE CASCADE,
+  branch_id UUID NOT NULL,
   cashier_id UUID,
   label TEXT NOT NULL,
   customer_id UUID,
@@ -97,10 +91,9 @@ CREATE TABLE IF NOT EXISTS public.held_carts (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 6. Pastikan tabel stock_movements (Riwayat Mutasi Stok) tersedia
 CREATE TABLE IF NOT EXISTS public.stock_movements (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  branch_id UUID NOT NULL REFERENCES public.branches(id) ON DELETE CASCADE,
+  branch_id UUID NOT NULL,
   variant_id UUID,
   product_name TEXT NOT NULL,
   variant_label TEXT NOT NULL DEFAULT '',
@@ -115,13 +108,12 @@ CREATE TABLE IF NOT EXISTS public.stock_movements (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 7. Pastikan tabel returns (Retur & Tukar Barang) tersedia
 CREATE TABLE IF NOT EXISTS public.returns (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   return_no TEXT NOT NULL UNIQUE,
   transaction_id UUID,
   invoice_no TEXT NOT NULL,
-  branch_id UUID NOT NULL REFERENCES public.branches(id) ON DELETE RESTRICT,
+  branch_id UUID NOT NULL,
   type TEXT NOT NULL CHECK (type IN ('Retur', 'Tukar')),
   reason TEXT NOT NULL,
   refund_amount NUMERIC(14, 2) NOT NULL DEFAULT 0,
@@ -131,10 +123,9 @@ CREATE TABLE IF NOT EXISTS public.returns (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 8. Pastikan tabel expenses (Buku Kas & Biaya Operasional) tersedia
 CREATE TABLE IF NOT EXISTS public.expenses (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  branch_id UUID NOT NULL REFERENCES public.branches(id) ON DELETE CASCADE,
+  branch_id UUID NOT NULL,
   category TEXT NOT NULL,
   description TEXT NOT NULL,
   amount NUMERIC(14, 2) NOT NULL DEFAULT 0,
@@ -143,7 +134,6 @@ CREATE TABLE IF NOT EXISTS public.expenses (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 9. Aktifkan RLS & Kebijakan Akses Authenticated pada seluruh tabel
 DO $$
 DECLARE
   tbl TEXT;
@@ -166,5 +156,4 @@ END $$;
 DROP POLICY IF EXISTS "branches_select_all" ON public.branches;
 CREATE POLICY "branches_select_all" ON public.branches FOR SELECT TO anon, authenticated USING (true);
 
--- 10. Refresh schema cache PostgREST Supabase agar tabel baru langsung aktif
 NOTIFY pgrst, 'reload schema';

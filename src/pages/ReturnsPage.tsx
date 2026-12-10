@@ -6,6 +6,9 @@ import {
   buildStockFields,
   displayActorLabel,
   mutateWithSchemaFallback,
+  normalizeReturnRow,
+  normalizeTransactionItemRow,
+  normalizeTransactionRow,
   normalizeVariantRow,
   requireSupabase,
 } from '../lib/supabase';
@@ -67,13 +70,21 @@ export function ReturnsPage() {
       showToast(`Gagal memuat data retur: ${err.message}`, 'error');
     }
 
-    if (!txRes.error && txRes.data) setRecentTransactions(txRes.data as Transaction[]);
+    if (!txRes.error && txRes.data) {
+      setRecentTransactions(
+        (txRes.data as Record<string, unknown>[]).map((r) => normalizeTransactionRow(r) as unknown as Transaction)
+      );
+    }
     if (!varRes.error && varRes.data) {
       setBranchVariants(
         (varRes.data as Record<string, unknown>[]).map((r) => normalizeVariantRow(r) as unknown as ProductVariant)
       );
     }
-    if (!retRes.error && retRes.data) setReturnsHistory(retRes.data as ReturnRecord[]);
+    if (!retRes.error && retRes.data) {
+      setReturnsHistory(
+        (retRes.data as Record<string, unknown>[]).map((r) => normalizeReturnRow(r) as unknown as ReturnRecord)
+      );
+    }
   }, [activeBranchId, showToast]);
 
   useEffect(() => {
@@ -88,7 +99,9 @@ export function ReturnsPage() {
       .select('*')
       .eq('transaction_id', tx.id);
 
-    const loaded = (data as TransactionItem[]) || [];
+    const loaded = ((data as Record<string, unknown>[]) || []).map(
+      (r) => normalizeTransactionItemRow(r) as unknown as TransactionItem
+    );
     setTxItems(loaded);
     const initial: typeof itemSelections = {};
     for (const it of loaded) {
@@ -99,20 +112,30 @@ export function ReturnsPage() {
 
   const handleSearchInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!invoiceSearch.trim()) return;
+    const q = invoiceSearch.trim();
+    if (!q) return;
     const client = requireSupabase();
-    const { data, error } = await client
+    let res = await client
       .from('transactions')
       .select('*')
-      .ilike('invoice_no', `%${invoiceSearch.trim()}%`)
+      .ilike('invoice_no', `%${q}%`)
       .limit(1)
       .maybeSingle();
 
-    if (error || !data) {
-      showToast(`Invoice "${invoiceSearch.trim()}" tidak ditemukan.`, 'error');
+    if (res.error && res.error.message.toLowerCase().includes('invoice_no')) {
+      res = await client
+        .from('transactions')
+        .select('*')
+        .ilike('invoice_number', `%${q}%`)
+        .limit(1)
+        .maybeSingle();
+    }
+
+    if (res.error || !res.data) {
+      showToast(`Invoice "${q}" tidak ditemukan.`, 'error');
       return;
     }
-    await selectTransaction(data as Transaction);
+    await selectTransaction(normalizeTransactionRow(res.data as Record<string, unknown>) as unknown as Transaction);
   };
 
   const handleSubmitReturn = async (e: React.FormEvent) => {
@@ -270,12 +293,15 @@ export function ReturnsPage() {
       const { error: retErr } = await mutateWithSchemaFallback(
         {
           return_no: returnNo,
+          return_number: returnNo,
           transaction_id: selectedTx.id,
           invoice_no: selectedTx.invoice_no,
+          invoice_number: selectedTx.invoice_no,
           branch_id: activeBranchId,
           type: returnType,
           reason,
           refund_amount: finalRefund,
+          total_refund: finalRefund,
           exchange_diff: 0,
           items: chosenItems,
           processed_by: profile?.full_name || 'Staf',

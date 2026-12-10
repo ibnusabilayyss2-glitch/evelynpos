@@ -13,7 +13,15 @@ import {
 import { Download, Plus, Printer, Trash2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { displayActorLabel, mutateWithSchemaFallback, requireSupabase } from '../lib/supabase';
+import {
+  displayActorLabel,
+  mutateWithSchemaFallback,
+  normalizeExpenseRow,
+  normalizeReturnRow,
+  normalizeTransactionItemRow,
+  normalizeTransactionRow,
+  requireSupabase,
+} from '../lib/supabase';
 import type { Expense, ReturnRecord, Shift, Transaction, TransactionItem } from '../types/pos';
 import {
   EXPENSE_CATEGORIES,
@@ -78,11 +86,7 @@ export function ReportsPage() {
         .select('*')
         .gte('created_at', sinceIso)
         .order('created_at', { ascending: false });
-      let expQ = client
-        .from('expenses')
-        .select('*')
-        .gte('expense_date', sinceIso.slice(0, 10))
-        .order('expense_date', { ascending: false });
+      let expQ = client.from('expenses').select('*').order('created_at', { ascending: false });
       let retQ = client.from('returns').select('*').gte('created_at', sinceIso);
       let shiftQ = client
         .from('shifts')
@@ -104,10 +108,21 @@ export function ReportsPage() {
         showToast(`Sebagian data laporan gagal dimuat: ${queryErr.message}`, 'error');
       }
 
-      const loadedTx = (txRes.data as Transaction[]) || [];
+      const loadedTx = ((txRes.data as Record<string, unknown>[]) || []).map(
+        (r) => normalizeTransactionRow(r) as unknown as Transaction
+      );
+      const sinceDateStr = sinceIso.slice(0, 10);
+      const loadedExp = ((expRes.data as Record<string, unknown>[]) || [])
+        .map((r) => normalizeExpenseRow(r) as unknown as Expense)
+        .filter((e) => !e.expense_date || e.expense_date >= sinceDateStr);
+
       setTransactions(loadedTx);
-      setExpenses((expRes.data as Expense[]) || []);
-      setReturnsData((retRes.data as ReturnRecord[]) || []);
+      setExpenses(loadedExp);
+      setReturnsData(
+        ((retRes.data as Record<string, unknown>[]) || []).map(
+          (r) => normalizeReturnRow(r) as unknown as ReturnRecord
+        )
+      );
       setShifts((shiftRes.data as Shift[]) || []);
 
       if (loadedTx.length > 0) {
@@ -116,7 +131,11 @@ export function ReportsPage() {
           .from('transaction_items')
           .select('*')
           .in('transaction_id', txIds);
-        setTxItems((itemsData as TransactionItem[]) || []);
+        setTxItems(
+          ((itemsData as Record<string, unknown>[]) || []).map(
+            (r) => normalizeTransactionItemRow(r) as unknown as TransactionItem
+          )
+        );
       } else {
         setTxItems([]);
       }
@@ -257,6 +276,7 @@ export function ReportsPage() {
           description: expDesc.trim(),
           amount: Number(expAmount),
           expense_date: expDate,
+          date: expDate,
           recorded_by: profile?.full_name || 'Staf',
         },
         async (cleanPayload) => {

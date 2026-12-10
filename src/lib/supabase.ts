@@ -169,6 +169,116 @@ export function normalizeVariantRow<T extends Record<string, unknown>>(raw: T): 
   };
 }
 
+export function normalizeTransactionRow<T extends Record<string, unknown>>(raw: T): T & {
+  invoice_no: string;
+  subtotal: number;
+  discount_amount: number;
+  promo_code: string;
+  tax_amount: number;
+  total_amount: number;
+  total_cost: number;
+  payment_method: string;
+  amount_paid: number;
+  change_amount: number;
+  points_earned: number;
+  customer_name: string;
+  cashier_name: string;
+  status: string;
+  notes: string;
+} {
+  const totalVal = Number(
+    raw.total_amount ?? raw.total ?? raw.grand_total ?? raw.final_amount ?? raw.final_total ?? 0
+  );
+  return {
+    ...raw,
+    invoice_no: String(raw.invoice_no ?? raw.invoice_number ?? raw.code ?? ''),
+    subtotal: Number(raw.subtotal ?? raw.sub_total ?? totalVal),
+    discount_amount: Number(raw.discount_amount ?? raw.discount ?? raw.total_discount ?? 0),
+    promo_code: String(raw.promo_code ?? ''),
+    tax_amount: Number(raw.tax_amount ?? raw.tax ?? 0),
+    total_amount: totalVal,
+    total_cost: Number(raw.total_cost ?? raw.cost_total ?? 0),
+    payment_method: String(raw.payment_method ?? raw.method ?? 'Tunai'),
+    amount_paid: Number(raw.amount_paid ?? raw.paid_amount ?? raw.cash_received ?? totalVal),
+    change_amount: Number(raw.change_amount ?? raw.change ?? 0),
+    points_earned: Number(raw.points_earned ?? 0),
+    customer_name: String(raw.customer_name ?? 'Pelanggan Umum'),
+    cashier_name: String(raw.cashier_name ?? 'Kasir'),
+    status: String(raw.status ?? 'completed'),
+    notes: String(raw.notes ?? ''),
+  };
+}
+
+export function normalizeTransactionItemRow<T extends Record<string, unknown>>(raw: T): T & {
+  product_name: string;
+  sku_variant: string;
+  size: string;
+  color: string;
+  qty: number;
+  unit_price: number;
+  unit_cost: number;
+  discount_amount: number;
+  subtotal: number;
+  returned_qty: number;
+} {
+  return {
+    ...raw,
+    product_name: String(raw.product_name ?? 'Produk'),
+    sku_variant: String(raw.sku_variant ?? raw.sku ?? ''),
+    size: String(raw.size ?? 'All Size'),
+    color: String(raw.color ?? 'Signature'),
+    qty: Number(raw.qty ?? raw.quantity ?? 1),
+    unit_price: Number(raw.unit_price ?? raw.price ?? raw.selling_price ?? raw.sell_price ?? 0),
+    unit_cost: Number(raw.unit_cost ?? raw.cost_price ?? raw.purchase_price ?? 0),
+    discount_amount: Number(raw.discount_amount ?? raw.discount ?? 0),
+    subtotal: Number(raw.subtotal ?? raw.total ?? raw.line_total ?? 0),
+    returned_qty: Number(raw.returned_qty ?? 0),
+  };
+}
+
+export function normalizeCustomerRow<T extends Record<string, unknown>>(raw: T): T & {
+  name: string;
+  phone: string;
+  email: string;
+  points: number;
+  total_spent: number;
+  visits_count: number;
+} {
+  return {
+    ...raw,
+    name: String(raw.name ?? 'Pelanggan'),
+    phone: String(raw.phone ?? raw.phone_number ?? raw.whatsapp ?? ''),
+    email: String(raw.email ?? ''),
+    points: Number(raw.points ?? 0),
+    total_spent: Number(raw.total_spent ?? 0),
+    visits_count: Number(raw.visits_count ?? 0),
+  };
+}
+
+export function normalizeReturnRow<T extends Record<string, unknown>>(raw: T): T & {
+  return_no: string;
+  invoice_no: string;
+  refund_amount: number;
+} {
+  return {
+    ...raw,
+    return_no: String(raw.return_no ?? raw.return_number ?? ''),
+    invoice_no: String(raw.invoice_no ?? raw.invoice_number ?? ''),
+    refund_amount: Number(raw.refund_amount ?? raw.total_refund ?? raw.amount ?? 0),
+  };
+}
+
+export function normalizeExpenseRow<T extends Record<string, unknown>>(raw: T): T & {
+  expense_date: string;
+  amount: number;
+} {
+  return {
+    ...raw,
+    expense_date: String(raw.expense_date ?? raw.date ?? String(raw.created_at ?? '').slice(0, 10)),
+    amount: Number(raw.amount ?? 0),
+  };
+}
+
 export function translateAuthError(message: string): string {
   const lower = message.toLowerCase();
   if (lower.includes('invalid login credentials')) {

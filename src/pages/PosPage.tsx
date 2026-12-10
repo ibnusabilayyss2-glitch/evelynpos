@@ -21,7 +21,10 @@ import { useToast } from '../contexts/ToastContext';
 import {
   buildStockFields,
   mutateWithSchemaFallback,
+  normalizeCustomerRow,
   normalizeProductRow,
+  normalizeTransactionItemRow,
+  normalizeTransactionRow,
   normalizeVariantRow,
   requireSupabase,
 } from '../lib/supabase';
@@ -126,7 +129,11 @@ export function PosPage() {
           (varRes.data as Record<string, unknown>[]).map((r) => normalizeVariantRow(r) as unknown as ProductVariant)
         );
       }
-      if (!custRes.error && custRes.data) setCustomers(custRes.data as Customer[]);
+      if (!custRes.error && custRes.data) {
+        setCustomers(
+          (custRes.data as Record<string, unknown>[]).map((r) => normalizeCustomerRow(r) as unknown as Customer)
+        );
+      }
       if (!heldRes.error && heldRes.data) setHeldCarts(heldRes.data as HeldCart[]);
     } catch (err) {
       showToast(`Gagal memuat data kasir: ${(err as Error).message}`, 'error');
@@ -415,25 +422,40 @@ export function PosPage() {
     const totalCost = cart.reduce((sum, item) => sum + item.unit_cost * item.qty, 0);
     const pointsEarned = selectedCustomer ? Math.floor(grandTotal / 10000) : 0;
 
-    const { data: txData, error: txError } = await mutateWithSchemaFallback<Transaction>(
+    const { data: txData, error: txError } = await mutateWithSchemaFallback<Record<string, unknown>>(
       {
         invoice_no: invoiceNo,
+        invoice_number: invoiceNo,
         branch_id: activeBranchId,
         shift_id: activeShift?.id || null,
         cashier_id: profile?.id || null,
+        user_id: profile?.id || null,
         cashier_name: profile?.full_name || 'Kasir',
         customer_id: selectedCustomer?.id || null,
         customer_name: selectedCustomer?.name || 'Pelanggan Umum',
         subtotal: subtotalAfterItemDiscounts,
+        sub_total: subtotalAfterItemDiscounts,
         discount_amount: totalTxDiscount,
+        discount: totalTxDiscount,
+        total_discount: totalTxDiscount,
         promo_code: appliedPromo,
         tax_amount: 0,
+        tax: 0,
         total_amount: grandTotal,
+        total: grandTotal,
+        grand_total: grandTotal,
+        final_amount: grandTotal,
         total_cost: totalCost,
+        cost_total: totalCost,
         payment_method: paymentPayload.paymentMethod,
+        method: paymentPayload.paymentMethod,
+        payment_status: 'paid',
         payment_details: paymentPayload.paymentDetails,
         amount_paid: paymentPayload.amountPaid,
+        paid_amount: paymentPayload.amountPaid,
+        cash_received: paymentPayload.amountPaid,
         change_amount: paymentPayload.changeAmount,
+        change: paymentPayload.changeAmount,
         points_earned: pointsEarned,
         status: 'completed',
         notes: paymentPayload.notes,
@@ -444,7 +466,7 @@ export function PosPage() {
           .insert(cleanPayload)
           .select('*')
           .single();
-        return { data: res.data as Transaction | null, error: res.error };
+        return { data: res.data as Record<string, unknown> | null, error: res.error };
       },
       { uuidFallback: profile?.id || null }
     );
@@ -454,26 +476,37 @@ export function PosPage() {
       return;
     }
 
-    const tx = txData as Transaction;
+    const tx = normalizeTransactionRow(txData) as unknown as Transaction;
 
     const insertedItems: TransactionItem[] = [];
     for (const item of cart) {
-      const { data: tiRow } = await mutateWithSchemaFallback<TransactionItem>(
+      const lineSub = calcCartItemSubtotal(item);
+      const lineDisc = calcCartItemDiscount(item);
+      const { data: tiRow } = await mutateWithSchemaFallback<Record<string, unknown>>(
         {
           transaction_id: tx.id,
           product_id: item.product_id,
           variant_id: item.variant_id,
           product_name: item.product_name,
           sku_variant: item.sku_variant,
+          sku: item.sku_variant,
           size: item.size,
           color: item.color,
           qty: item.qty,
+          quantity: item.qty,
           unit_price: item.unit_price,
+          price: item.unit_price,
+          sell_price: item.unit_price,
+          selling_price: item.unit_price,
           unit_cost: item.unit_cost,
+          cost_price: item.unit_cost,
           discount_type: item.discount_type,
           discount_value: item.discount_value,
-          discount_amount: calcCartItemDiscount(item),
-          subtotal: calcCartItemSubtotal(item),
+          discount_amount: lineDisc,
+          discount: lineDisc,
+          subtotal: lineSub,
+          total: lineSub,
+          line_total: lineSub,
           notes: item.notes,
           returned_qty: 0,
         },
@@ -483,11 +516,13 @@ export function PosPage() {
             .insert(cleanPayload)
             .select('*')
             .single();
-          return { data: res.data as TransactionItem | null, error: res.error };
+          return { data: res.data as Record<string, unknown> | null, error: res.error };
         },
         { uuidFallback: profile?.id || null }
       );
-      if (tiRow) insertedItems.push(tiRow);
+      if (tiRow) {
+        insertedItems.push(normalizeTransactionItemRow(tiRow) as unknown as TransactionItem);
+      }
     }
 
     // Deduct stock & write stock_movements
